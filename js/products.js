@@ -77,6 +77,8 @@ const BUILTIN_PRODUCTS = [
   // USDA FoodData Central SR Legacy 171098: turkey breast, meat only, raw (per 100 g).
   { name: "Индейка (грудка без кожи сырая)", category: "Мясо, птица, рыба", kcal: 114, protein: 23.66, fat: 1.48, carbs: 0.14, gi: null, units: {} },
   { name: "Индейка (грудка)", category: "Мясо, птица, рыба", kcal: 84, protein: 19.2, fat: 0.7, carbs: 0, gi: null, units: {} },
+  // Среднее по справочным значениям сырой грудки и бедра без кожи, 50/50 по массе.
+  { name: "Фарш из индейки (грудка и бедро)", category: "Мясо, птица, рыба", kcal: 111, protein: 22.47, fat: 1.99, carbs: 0.15, gi: null, units: {} },
   { name: "Фарш говяжий", category: "Мясо, птица, рыба", kcal: 254, protein: 17.2, fat: 20, carbs: 0, gi: null, units: {} },
   { name: "Фарш куриный", category: "Мясо, птица, рыба", kcal: 143, protein: 17.4, fat: 8.1, carbs: 0, gi: null, units: {} },
   { name: "Лосось", category: "Мясо, птица, рыба", kcal: 142, protein: 19.8, fat: 6.3, carbs: 0, gi: null, units: {} },
@@ -94,6 +96,8 @@ const BUILTIN_PRODUCTS = [
   // USDA FoodData Central 168874 — Quinoa, uncooked. Углеводы включают клетчатку.
   { name: "Киноа (сырая)", category: "Крупы и мучное", kcal: 368, protein: 14.12, fat: 6.07, carbs: 64.16, gi: null, units: {} },
   { name: "Мука пшеничная в/с", category: "Крупы и мучное", kcal: 334, protein: 10.3, fat: 1.1, carbs: 69, gi: 70, units: { "ст.л.": 10, "ч.л.": 3, "стакан": 130 } },
+  // По этикетке Bob’s Red Mill Gluten Free 1-to-1 Baking Flour, 37 г на ¼ стакана.
+  { name: "Мука безглютеновая (смесь 1:1)", category: "Крупы и мучное", kcal: 351, protein: 5.4, fat: 2.7, carbs: 81.1, gi: null, units: { "ст.л.": 9.25 } },
   { name: "Рис белый (сырой)", category: "Крупы и мучное", kcal: 344, protein: 6.7, fat: 0.7, carbs: 78.9, gi: 70, units: { "стакан": 185 } },
   { name: "Рис бурый (сырой)", category: "Крупы и мучное", kcal: 337, protein: 7.4, fat: 2.7, carbs: 72.9, gi: 50, units: { "стакан": 185 } },
   { name: "Гречка (сырая)", category: "Крупы и мучное", kcal: 313, protein: 12.6, fat: 3.3, carbs: 62, gi: 50, units: { "стакан": 200 } },
@@ -125,6 +129,8 @@ const BUILTIN_PRODUCTS = [
   { name: "Свёкла", category: "Овощи и грибы", kcal: 40, protein: 1.5, fat: 0.1, carbs: 8.8, gi: 64, units: { "шт": 120 } },
   { name: "Лук репчатый", category: "Овощи и грибы", kcal: 41, protein: 1.4, fat: 0.2, carbs: 9.3, gi: 15, units: { "шт": 100 } },
   { name: "Лук зелёный", category: "Овощи и грибы", kcal: 32, protein: 1.8, fat: 0.6, carbs: 4.6, gi: 15, units: { "пучок": 30 } },
+  // MEXT 06308 — сырой порей с листьями, приближение для зелёной части.
+  { name: "Лук-порей", category: "Овощи и грибы", kcal: 30, protein: 1.6, fat: 0.1, carbs: 6.9, gi: null, units: {} },
   { name: "Чеснок", category: "Овощи и грибы", kcal: 149, protein: 6.5, fat: 0.5, carbs: 29.9, gi: 30, units: { "зубчик": 5 } },
   { name: "Капуста белокочанная", category: "Овощи и грибы", kcal: 27, protein: 1.8, fat: 0.1, carbs: 4.7, gi: 15, units: {} },
   { name: "Помидор", category: "Овощи и грибы", kcal: 20, protein: 1.1, fat: 0.2, carbs: 3.7, gi: 30, units: { "шт": 120 } },
@@ -133,6 +139,8 @@ const BUILTIN_PRODUCTS = [
   { name: "Огурец солёный", category: "Овощи и грибы", kcal: 11, protein: 0.8, fat: 0.1, carbs: 1.7, gi: 15, units: { "шт": 60 } },
   { name: "Перец болгарский", category: "Овощи и грибы", kcal: 27, protein: 1.3, fat: 0.1, carbs: 5.3, gi: 15, units: { "шт": 120 } },
   { name: "Кабачок", category: "Овощи и грибы", kcal: 24, protein: 0.6, fat: 0.3, carbs: 4.6, gi: 15, units: { "шт": 300 } },
+  // USDA SR28 11052 — green snap beans, raw.
+  { name: "Фасоль стручковая", category: "Овощи и грибы", kcal: 31, protein: 1.83, fat: 0.22, carbs: 6.97, gi: null, units: {} },
   { name: "Баклажан", category: "Овощи и грибы", kcal: 24, protein: 1.2, fat: 0.1, carbs: 4.5, gi: 20, units: { "шт": 250 } },
   { name: "Тыква", category: "Овощи и грибы", kcal: 22, protein: 1, fat: 0.1, carbs: 4.4, gi: 75, units: {} },
   { name: "Брокколи", category: "Овощи и грибы", kcal: 34, protein: 2.8, fat: 0.4, carbs: 6.6, gi: 15, units: {} },
@@ -193,9 +201,13 @@ const BUILTIN_PRODUCTS = [
   // Масла, соусы и специи
   { name: "Растительное масло", category: "Масла, соусы и специи", kcal: 899, protein: 0, fat: 99.9, carbs: 0, gi: null, units: { "мл": 0.92, "ст.л.": 14, "ч.л.": 4.5 } },
   { name: "Оливковое масло", category: "Масла, соусы и специи", kcal: 898, protein: 0, fat: 99.8, carbs: 0, gi: null, units: { "мл": 0.92, "ст.л.": 14, "ч.л.": 4.5 } },
+  // Для чесночного настоя используется справочное значение оливкового масла.
+  { name: "Чесночное оливковое масло", category: "Масла, соусы и специи", kcal: 898, protein: 0, fat: 99.8, carbs: 0, gi: null, units: { "мл": 0.92, "ст.л.": 14, "ч.л.": 4.5 } },
   { name: "Майонез", category: "Масла, соусы и специи", kcal: 627, protein: 2.4, fat: 67, carbs: 3.9, gi: 60, units: { "ст.л.": 15 } },
   { name: "Томатная паста", category: "Масла, соусы и специи", kcal: 82, protein: 4.3, fat: 0.5, carbs: 19, gi: 35, units: { "ст.л.": 16, "ч.л.": 5 } },
   { name: "Соевый соус", category: "Масла, соусы и специи", kcal: 53, protein: 8.1, fat: 0.6, carbs: 4.1, gi: 20, units: { "мл": 1.1, "ст.л.": 16, "ч.л.": 5 } },
+  // USDA SR28 06971 — Worcestershire sauce, 17 г в столовой ложке.
+  { name: "Вустерский соус", category: "Масла, соусы и специи", kcal: 78, protein: 0, fat: 0, carbs: 19.46, gi: null, units: { "ст.л.": 17, "ч.л.": 5.67 } },
   { name: "Горчица", category: "Масла, соусы и специи", kcal: 143, protein: 9.9, fat: 12.7, carbs: 5.3, gi: 35, units: { "ч.л.": 5, "ст.л.": 15 } },
   { name: "Уксус 9%", category: "Масла, соусы и специи", kcal: 11, protein: 0, fat: 0, carbs: 3, gi: null, units: { "мл": 1, "ст.л.": 15, "ч.л.": 5 } },
   { name: "Соль", category: "Масла, соусы и специи", kcal: 0, protein: 0, fat: 0, carbs: 0, gi: null, units: { "ч.л.": 6, "ст.л.": 18, "щепотка": 0.5 } },
@@ -216,12 +228,17 @@ const BUILTIN_PRODUCTS = [
   { name: "Соус хрен", category: "Масла, соусы и специи", kcal: 105, protein: 1, fat: 9, carbs: 5, gi: null, units: { "ст.л.": 15, "ч.л.": 5 } },
   { name: "Перец белый молотый", category: "Масла, соусы и специи", kcal: 296, protein: 10.4, fat: 2.1, carbs: 68.6, gi: null, units: { "ч.л.": 2, "ст.л.": 6, "щепотка": 0.3 } },
   { name: "Тимьян сушёный", category: "Масла, соусы и специи", kcal: 276, protein: 9.1, fat: 7.4, carbs: 45, gi: null, units: { "ч.л.": 1, "щепотка": 0.3 } },
+  // USDA SR28 02036 и 02038 — сушёный розмарин и молотый шалфей.
+  { name: "Розмарин сушёный", category: "Масла, соусы и специи", kcal: 331, protein: 4.88, fat: 15.22, carbs: 64.06, gi: null, units: { "ч.л.": 1.2 } },
+  { name: "Шалфей сушёный", category: "Масла, соусы и специи", kcal: 315, protein: 10.63, fat: 12.75, carbs: 60.73, gi: null, units: { "ч.л.": 0.7 } },
   { name: "Чеснок молотый (порошок)", category: "Масла, соусы и специи", kcal: 331, protein: 16.6, fat: 0.7, carbs: 72.3, gi: null, units: { "ч.л.": 3, "ст.л.": 9 } },
   { name: "Лук молотый (порошок)", category: "Масла, соусы и специи", kcal: 341, protein: 10.1, fat: 1, carbs: 79, gi: null, units: { "ч.л.": 2.5, "ст.л.": 7 } },
   { name: "Кайенский перец", category: "Масла, соусы и специи", kcal: 318, protein: 12, fat: 17, carbs: 57, gi: null, units: { "ч.л.": 1.8, "щепотка": 0.3 } },
 
   // Напитки
   { name: "Вода", category: "Напитки", kcal: 0, protein: 0, fat: 0, carbs: 0, gi: null, units: { "мл": 1, "стакан": 250, "л": 1000 } },
+  // По этикетке Blue Diamond Almond Breeze Unsweetened Original (охлаждённый), 1 мл ≈ 1 г.
+  { name: "Миндальный напиток без сахара", category: "Напитки", kcal: 10.4, protein: 0.42, fat: 0.83, carbs: 0.42, gi: null, units: { "мл": 1, "стакан": 240 } },
   { name: "Сок апельсиновый", category: "Напитки", kcal: 45, protein: 0.7, fat: 0.2, carbs: 10.4, gi: 50, units: { "мл": 1, "стакан": 250 } },
   { name: "Кофе чёрный без сахара", category: "Напитки", kcal: 2, protein: 0.1, fat: 0, carbs: 0.3, gi: null, units: { "мл": 1, "стакан": 250 } },
   { name: "Какао-порошок", category: "Напитки", kcal: 289, protein: 24.3, fat: 15, carbs: 35, gi: 25, units: { "ст.л.": 6, "ч.л.": 2 } }
