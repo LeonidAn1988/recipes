@@ -208,6 +208,8 @@ const BUILTIN_PRODUCTS = [
   { name: "Соевый соус", category: "Масла, соусы и специи", kcal: 53, protein: 8.1, fat: 0.6, carbs: 4.1, gi: 20, units: { "мл": 1.1, "ст.л.": 16, "ч.л.": 5 } },
   // USDA SR28 06971 — Worcestershire sauce, 17 г в столовой ложке.
   { name: "Вустерский соус", category: "Масла, соусы и специи", kcal: 78, protein: 0, fat: 0, carbs: 19.46, gi: null, units: { "ст.л.": 17, "ч.л.": 5.67 } },
+  // USDA SR28 06183 — готовый куриный бульон с пониженным содержанием соли.
+  { name: "Куриный бульон", category: "Масла, соусы и специи", kcal: 7, protein: 1.36, fat: 0, carbs: 0.38, gi: null, units: { "мл": 1, "стакан": 240 } },
   { name: "Горчица", category: "Масла, соусы и специи", kcal: 143, protein: 9.9, fat: 12.7, carbs: 5.3, gi: 35, units: { "ч.л.": 5, "ст.л.": 15 } },
   { name: "Уксус 9%", category: "Масла, соусы и специи", kcal: 11, protein: 0, fat: 0, carbs: 3, gi: null, units: { "мл": 1, "ст.л.": 15, "ч.л.": 5 } },
   { name: "Соль", category: "Масла, соусы и специи", kcal: 0, protein: 0, fat: 0, carbs: 0, gi: null, units: { "ч.л.": 6, "ст.л.": 18, "щепотка": 0.5 } },
