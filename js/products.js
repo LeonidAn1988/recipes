@@ -54,6 +54,8 @@ const BUILTIN_PRODUCTS = [
   { name: "Сметана 20%", category: "Молочные и яйца", kcal: 206, protein: 2.8, fat: 20, carbs: 3.2, gi: null, units: { "ст.л.": 18 } },
   { name: "Сливки 20%", category: "Молочные и яйца", kcal: 205, protein: 2.8, fat: 20, carbs: 3.7, gi: null, units: { "мл": 1 } },
   { name: "Сыр твёрдый", category: "Молочные и яйца", kcal: 363, protein: 24, fat: 29, carbs: 0.3, gi: null, units: {} },
+  // USDA SR28 01018 — cheese, edam.
+  { name: "Сыр эдам", category: "Молочные и яйца", kcal: 357, protein: 24.99, fat: 27.8, carbs: 1.43, gi: null, units: {} },
   { name: "Сыр моцарелла", category: "Молочные и яйца", kcal: 280, protein: 22, fat: 22, carbs: 2.2, gi: null, units: {} },
   { name: "Сыр творожный", category: "Молочные и яйца", kcal: 253, protein: 5.5, fat: 25, carbs: 3, gi: null, units: { "ст.л.": 20 } },
   { name: "Масло сливочное", category: "Молочные и яйца", kcal: 748, protein: 0.5, fat: 82.5, carbs: 0.8, gi: null, units: { "ст.л.": 14, "ч.л.": 5 } },
@@ -80,6 +82,8 @@ const BUILTIN_PRODUCTS = [
   // Среднее по справочным значениям сырой грудки и бедра без кожи, 50/50 по массе.
   { name: "Фарш из индейки (грудка и бедро)", category: "Мясо, птица, рыба", kcal: 111, protein: 22.47, fat: 1.99, carbs: 0.15, gi: null, units: {} },
   { name: "Фарш говяжий", category: "Мясо, птица, рыба", kcal: 254, protein: 17.2, fat: 20, carbs: 0, gi: null, units: {} },
+  // Среднее по справочным значениям говядины и нежирной свинины, 50/50 по массе.
+  { name: "Фарш свино-говяжий (50/50)", category: "Мясо, птица, рыба", kcal: 164.5, protein: 19.15, fat: 9.75, carbs: 0, gi: null, units: {} },
   { name: "Фарш куриный", category: "Мясо, птица, рыба", kcal: 143, protein: 17.4, fat: 8.1, carbs: 0, gi: null, units: {} },
   { name: "Лосось", category: "Мясо, птица, рыба", kcal: 142, protein: 19.8, fat: 6.3, carbs: 0, gi: null, units: {} },
   { name: "Тунец", category: "Мясо, птица, рыба", kcal: 96, protein: 22.5, fat: 0.7, carbs: 0, gi: null, units: {} },
