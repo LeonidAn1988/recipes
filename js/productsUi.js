@@ -14,6 +14,7 @@ function initProductsUi() {
   el("productSearch").addEventListener("input", e => {
     productSearch = e.target.value;
     renderProductsView();
+    revealProductResults();
   });
 
   el("productCategoryFilter").addEventListener("change", e => {
@@ -28,7 +29,7 @@ function initProductsUi() {
 
   el("addProductBtn").addEventListener("click", () => openProductModal(null));
   el("addUnitBtn").addEventListener("click", () => addUnitRow());
-  el("cancelProductBtn").addEventListener("click", closeProductModal);
+  el("cancelProductBtn").addEventListener("click", () => closeModal(el("productModal")));
   el("deleteProductBtn").addEventListener("click", handleProductDelete);
   el("productForm").addEventListener("submit", handleProductSubmit);
 
@@ -42,39 +43,49 @@ function initProductsUi() {
     el(id).addEventListener("input", syncAtwaterHint);
   });
 
-  el("productModal").addEventListener("click", e => {
-    // Клик по фону обрабатывает общий менеджер окон (app.js): форму не теряем.
-  });
-
   fillCategoryFilter();
 }
 
 function fillCategoryFilter() {
   const select = el("productCategoryFilter");
-  const current = select.value || "all";
   select.innerHTML = "";
 
-  const categories = [...new Set([...PRODUCT_CATEGORIES, ...PRODUCTS.map(p => p.category)])];
+  const categories = [...new Set([...PRODUCT_CATEGORIES, ...PRODUCTS.map(p => p.category).filter(Boolean)])];
   [["all", "Все категории"], ...categories.map(c => [c, c])].forEach(([value, label]) => {
     const opt = document.createElement("option");
     opt.value = value;
     opt.textContent = label;
     select.appendChild(opt);
   });
-  select.value = [...select.options].some(o => o.value === current) ? current : "all";
+  if (!categories.includes(productCategory)) productCategory = "all";
+  select.value = productCategory;
 }
 
 // --- Таблица ---
 
+function revealProductResults() {
+  const field = el("productSearch");
+  const table = el("productsTableBody");
+  table.closest(".table-scroll").scrollLeft = 0;
+  const first = table.querySelector("td:first-child span") || el("productsEmpty");
+  const top = (window.visualViewport?.offsetTop || 0) +
+    (isMobile() ? document.querySelector(".app-header").offsetHeight : 0) + 6;
+  const fieldTop = field.getBoundingClientRect().top;
+  const bottom = (window.visualViewport?.offsetTop || 0) + (window.visualViewport?.height || innerHeight);
+  if (fieldTop < top || first.getBoundingClientRect().bottom > bottom) {
+    window.scrollBy(0, fieldTop - top);
+  }
+}
+
 function getFilteredProducts() {
-  const q = productSearch.trim().toLowerCase();
+  const q = norm(productSearch.trim());
   return PRODUCTS
     .filter(p => {
       if (productOnlyCustom && !p.custom) return false;
       if (productCategory !== "all" && p.category !== productCategory) return false;
-      return !q || p.name.toLowerCase().includes(q);
+      return !q || productMatchIndex(p.name, q) >= 0;
     })
-    .sort((a, b) => a.category.localeCompare(b.category, "ru") || a.name.localeCompare(b.name, "ru"));
+    .sort((a, b) => (a.category || "").localeCompare(b.category || "", "ru") || a.name.localeCompare(b.name, "ru"));
 }
 
 function renderProductsView() {
@@ -84,11 +95,12 @@ function renderProductsView() {
   tbody.innerHTML = "";
 
   const list = getFilteredProducts();
+  const query = norm(productSearch.trim());
   el("productsEmpty").classList.toggle("hidden", list.length > 0);
 
   list.forEach(product => {
     const nameCell = document.createElement("span");
-    nameCell.textContent = product.name;
+    highlightMatch(nameCell, product.name, query, productMatchIndex(product.name, query));
     if (product.custom) {
       const tag = document.createElement("span");
       tag.className = "tag";
@@ -100,6 +112,7 @@ function renderProductsView() {
     editBtn.type = "button";
     editBtn.className = "btn btn-secondary btn-small btn-inline";
     editBtn.textContent = "Изменить";
+    editBtn.setAttribute("aria-label", `Изменить продукт «${product.name}»`);
     editBtn.addEventListener("click", () => openProductModal(product));
 
     const ownUnits = Object.entries(product.units || {})
@@ -129,6 +142,7 @@ function openProductModal(product) {
   el("productUnits").innerHTML = "";
 
   const isEditingCustom = Boolean(product && product.custom);
+  form.dataset.builtinName = product && !isEditingCustom ? product.name : "";
 
   el("productModalTitle").textContent = !product
     ? "Новый продукт"
@@ -139,7 +153,7 @@ function openProductModal(product) {
 
   if (product) {
     el("productName").value = product.name;
-    el("productCategory").value = product.category;
+    el("productCategory").value = product.category || "";
     el("productProtein").value = product.protein;
     el("productFat").value = product.fat;
     el("productCarbs").value = product.carbs;
@@ -169,6 +183,7 @@ function addUnitRow(unit = "", grams = "") {
   unitInput.type = "text";
   unitInput.className = "unit-name";
   unitInput.placeholder = "шт, стакан, банка";
+  unitInput.setAttribute("aria-label", "Название единицы измерения");
   unitInput.value = unit;
 
   const gramsInput = document.createElement("input");
@@ -177,6 +192,7 @@ function addUnitRow(unit = "", grams = "") {
   gramsInput.min = "0";
   gramsInput.className = "unit-grams";
   gramsInput.placeholder = "г";
+  gramsInput.setAttribute("aria-label", "Граммов в единице");
   gramsInput.value = grams;
 
   const removeBtn = document.createElement("button");
@@ -184,7 +200,11 @@ function addUnitRow(unit = "", grams = "") {
   removeBtn.className = "btn-icon";
   removeBtn.textContent = "✕";
   removeBtn.title = "Удалить единицу";
-  removeBtn.addEventListener("click", () => tr.remove());
+  removeBtn.setAttribute("aria-label", "Удалить единицу измерения");
+  removeBtn.addEventListener("click", () => {
+    tr.remove();
+    el("productModal").dataset.dirty = "1";
+  });
 
   [unitInput, gramsInput, removeBtn].forEach(node => {
     const td = document.createElement("td");
@@ -218,21 +238,55 @@ function syncAtwaterHint() {
 }
 
 function collectUnits() {
-  const units = {};
+  const units = Object.create(null);
   const rows = [...el("productUnits").querySelectorAll("tr")];
   for (const tr of rows) {
     const name = tr.querySelector(".unit-name").value.trim();
-    const grams = Number(tr.querySelector(".unit-grams").value);
-    if (!name) continue;
+    const rawGrams = tr.querySelector(".unit-grams").value;
+    const grams = Number(rawGrams);
+    if (!name && !rawGrams) continue;
+    if (!name) throw new Error("Укажите название единицы измерения.");
+    if (Object.hasOwn(units, name)) throw new Error(`Единица «${name}» указана дважды.`);
     if (RESERVED_UNITS.includes(name)) {
       throw new Error(`Единицу «${name}» задавать не нужно — она есть у каждого продукта.`);
     }
-    if (!(grams > 0)) {
+    if (!Number.isFinite(grams) || grams <= 0) {
       throw new Error(`Укажите вес единицы «${name}» в граммах.`);
     }
     units[name] = grams;
   }
   return units;
+}
+
+// Если удалить свою меру, она либо пропадёт совсем, либо получит другой
+// вес из общей таблицы (например, столовая ложка). Оба случая меняют рецепт.
+function confirmUnitRemoval(previous, product) {
+  if (!previous) return true;
+  const next = getUnitsForProduct(product);
+  const removed = Object.keys(previous.units || {}).filter(unit =>
+    !Object.hasOwn(product.units, unit) && previous.units[unit] !== next[unit]);
+  if (!removed.length) return true;
+  const used = new Set();
+  const affected = recipes.filter(recipe => {
+    let found = false;
+    for (const ing of recipe.ingredients || []) {
+      if (ing.product !== previous.name || !removed.includes(ing.unit)) continue;
+      used.add(ing.unit);
+      found = true;
+    }
+    return found;
+  });
+  if (!affected.length) return true;
+  const details = [...used].map(unit => Object.hasOwn(next, unit)
+    ? `«${unit}» — вместо ${previous.units[unit]} г будет ${next[unit]} г.`
+    : `«${unit}» — вес и пищевая ценность перестанут рассчитываться.`);
+  const titles = affected.slice(0, 3).map(r => `«${r.title}»`).join(", ");
+  const rest = affected.length > 3 ? ` и ещё ${affected.length - 3}` : "";
+  if (confirm(`В рецептах ${titles}${rest} используются эти меры продукта «${previous.name}».\n` +
+      details.join("\n") + "\n\nУдалить и сохранить? «Отмена» вернёт меры в форму.")) return true;
+  for (const unit of used) addUnitRow(unit, previous.units[unit]);
+  el("productUnits").querySelector("tr:last-child .unit-name").focus();
+  return false;
 }
 
 function handleProductSubmit(e) {
@@ -248,6 +302,18 @@ function handleProductSubmit(e) {
 
   const originalName = el("productOriginalName").value;
   const name = el("productName").value.trim();
+  if (!name) {
+    el("productName").value = "";
+    el("productName").reportValidity();
+    return;
+  }
+  const existing = findProduct(name);
+  const editingBuiltin = !existing?.custom && name === el("productForm").dataset.builtinName;
+  if (existing && name !== originalName && !editingBuiltin) {
+    alert(`Продукт «${name}» уже есть в базе. Выберите другое название или откройте существующий продукт кнопкой «Изменить».`);
+    el("productName").focus();
+    return;
+  }
 
   const product = {
     name,
@@ -261,22 +327,34 @@ function handleProductSubmit(e) {
   };
   const waste = clampWaste(el("productWaste").value);
   if (waste > 0) product.waste = waste;
+  if (!confirmUnitRemoval(originalName ? findProduct(originalName) : existing, product)) return;
 
-  // Переименование ломает связь с рецептами — предлагаем обновить их разом.
+  // Переименование и обновление ссылок сохраняются вместе. При отмене
+  // оставляем форму открытой, чтобы не потерять связь с рецептами.
+  let nextRecipes;
+  let planner;
   if (originalName && originalName !== name) {
     const used = recipes.filter(r => (r.ingredients || []).some(i => i.product === originalName));
-    if (used.length > 0 && confirm(
-      `Продукт «${originalName}» используется в рецептах (${used.length}). ` +
-      `Заменить название на «${name}» и там?`
-    )) {
-      used.forEach(r => r.ingredients.forEach(i => {
-        if (i.product === originalName) i.product = name;
-      }));
-      saveRecipes(recipes);
+    if (used.length > 0) {
+      if (!confirm(`Переименовать «${originalName}» в «${name}» и обновить рецепты (${used.length})?`)) return;
+      const updatedAt = new Date().toISOString();
+      nextRecipes = recipes.map(r => used.includes(r) ? withIngredientVersion(r, {
+        ...r, updatedAt,
+        ingredients: r.ingredients.map(i => i.product === originalName ? { ...i, product: name } : i)
+      }) : r);
+    }
+    planner = loadSection("planner");
+    if (planner.pantry.includes(originalName)) {
+      planner.pantry = [...new Set(planner.pantry.map(n => n === originalName ? name : n))];
+    }
+    if (Object.hasOwn(planner.checked, originalName)) {
+      planner.checked = { ...planner.checked, [name]: planner.checked[originalName] };
+      delete planner.checked[originalName];
     }
   }
 
-  upsertCustomProduct(product, originalName);
+  if (!upsertCustomProduct(product, originalName, nextRecipes, planner)) return;
+  if (nextRecipes) recipes = nextRecipes;
   closeProductModal();
   render();
 }
@@ -297,7 +375,7 @@ function handleProductDelete() {
 
   if (!confirm(message)) return;
 
-  deleteCustomProduct(name);
+  if (!deleteCustomProduct(name)) return;
   closeProductModal();
   render();
 }

@@ -26,7 +26,9 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="css/style.css?v=20261122155827">
+<link rel="stylesheet" href="css/style.css?v=20261213154145">
+<link rel="stylesheet" href="css/cookJournal.css?v=20261213154145">
+<link rel="stylesheet" href="css/cookIngredients.css?v=20261213154145">
 </head>
 <body>
 
@@ -56,9 +58,15 @@
     <aside class="sidebar">
       <button id="addRecipeBtn" class="btn btn-primary btn-block">+ Новый рецепт</button>
 
-      <div class="list-toolbar">
-        <input type="search" id="searchInput" placeholder="Блюдо, продукт или #тег" class="search-input" aria-label="Поиск рецептов">
-        <button type="button" id="filtersBtn" class="btn btn-secondary filters-btn" aria-controls="filtersPanel" aria-expanded="false">Фильтры</button>
+      <div class="recipe-search" role="search" aria-label="Рецепты">
+        <div class="list-toolbar">
+          <input type="search" id="searchInput" placeholder="Блюдо, продукт, #тег" class="search-input" aria-label="Поиск рецептов" aria-controls="recipeList" enterkeyhint="search">
+          <button type="button" id="filtersBtn" class="btn btn-secondary filters-btn" aria-controls="filtersPanel" aria-expanded="false">Фильтры</button>
+        </div>
+        <div class="search-feedback" id="searchFeedback">
+          <span id="recipeSearchStatus" role="status" aria-atomic="true"></span>
+          <button type="button" id="searchResetFilters" class="search-reset hidden">Сбросить фильтры</button>
+        </div>
       </div>
       <div class="active-filters chip-row" id="activeFilters"></div>
 
@@ -75,6 +83,7 @@
           <span class="kcal-dash">—</span>
           <input type="number" id="kcalMax" class="kcal-input" inputmode="numeric" min="0" step="10" placeholder="до" aria-label="Калорий на порцию до">
         </div>
+        <div id="rangeHelp" hidden><span role="alert"></span> <button class="btn btn-secondary" type="button" id="sortRange">Поменять местами</button></div>
         <div class="kcal-presets" id="kcalPresets"></div>
       </div>
 
@@ -239,6 +248,7 @@
           <ol id="detailSteps" class="steps-list"></ol>
         </section>
 
+        <section class="detail-section hidden" id="cookHistory" aria-label="Дневник готовки"></section>
         <section class="detail-section" id="notesSection">
           <h3>Мои заметки</h3>
           <button type="button" id="noteWhoBtn" class="btn btn-secondary btn-small hidden">Выбрать, кто я</button>
@@ -272,8 +282,8 @@
     </p>
 
     <div class="filters-row">
-      <input type="search" id="productSearch" class="search-input" placeholder="Поиск продукта...">
-      <select id="productCategoryFilter" class="select-input"></select>
+      <input type="search" id="productSearch" class="search-input" aria-label="Поиск продукта" aria-controls="productsTableBody" enterkeyhint="search" placeholder="Поиск продукта">
+      <select id="productCategoryFilter" class="select-input" aria-label="Категория продуктов"></select>
       <label class="checkbox-label">
         <input type="checkbox" id="productOnlyCustom"> Только свои
       </label>
@@ -322,7 +332,7 @@
     </div>
 
     <div class="menu-add">
-      <select id="menuRecipeSelect" class="select-input"></select>
+      <select id="menuRecipeSelect" class="select-input" aria-label="Блюдо для добавления в меню"></select>
       <button id="menuAddBtn" class="btn btn-primary">Добавить в меню</button>
     </div>
 
@@ -390,84 +400,92 @@
 <div id="recipeModal" class="modal hidden">
   <div class="modal-content">
     <h2 id="modalTitle">Новый рецепт</h2>
-    <form id="recipeForm">
+    <form id="recipeForm" novalidate>
+      <p class="recipe-intro">Для сохранения нужны название, категория и хотя бы один продукт. Остальное можно добавить позже.</p>
+      <div id="recipeFormErrors" class="form-errors hidden" tabindex="-1" role="group" aria-labelledby="recipeErrorsTitle"></div>
       <input type="hidden" id="recipeId">
 
-      <label>Название
-        <input type="text" id="formTitle" required>
-      </label>
-
-      <label>Категория
-        <input type="text" id="formCategory" list="recipeCategoriesList" placeholder="например, Десерты" required>
-      </label>
-
-      <label>Теги
-        <input type="text" id="formTags" placeholder="через запятую: быстро, сладкое, на пару" autocomplete="off">
-      </label>
-      <div class="tag-suggest" id="formTagSuggest"></div>
-
-      <div class="form-row">
-        <label>Время приготовления
-          <input type="text" id="formTime" placeholder="например, 30 мин">
+      <div class="form-row recipe-basics">
+        <label>Название блюда
+          <input type="text" id="formTitle" required placeholder="Например, сырники" enterkeyhint="next">
         </label>
-        <label>Порций
-          <input type="text" id="formServings" placeholder="например, 4">
+        <label>Категория
+          <input type="text" id="formCategory" list="recipeCategoriesList" placeholder="Например, Завтраки" required>
         </label>
       </div>
 
-      <div class="form-row">
-        <label>Способ приготовления
-          <span class="method-row">
-            <select id="formMethod"></select>
-            <button type="button" id="methodFromSteps" class="btn btn-secondary btn-small" title="Взять способ самого долгого шага термообработки">По шагам</button>
-          </span>
-        </label>
-        <label>Выход готового блюда, г
-          <input type="text" id="formYield" inputmode="decimal" autocomplete="off" placeholder="если взвесили">
-        </label>
-      </div>
-      <p class="hint form-hint">Способ приготовления влияет на потери белков, жиров и углеводов. Выход — вес готового блюда: по нему считается «на 100 г». Если не указать, оценим по способу приготовления.</p>
-
-      <fieldset class="form-block">
-        <legend>Фото готового блюда</legend>
-        <div class="media-input">
-          <input type="url" id="formImage" placeholder="Ссылка https://... или загрузите файл">
-          <input type="file" id="formImageFile" accept="image/*" class="file-input">
-        </div>
-        <img id="formImagePreview" class="media-preview hidden" alt="">
-      </fieldset>
-
-      <fieldset class="form-block">
-        <legend>Видео приготовления</legend>
-        <input type="text" id="formVideo" autocomplete="off" placeholder="Ссылка на YouTube, Rutube, VK Видео или .mp4">
-        <p class="hint">Загрузите видео на YouTube, Rutube или VK Видео с доступом «по ссылке» и вставьте ссылку — его увидит вся семья. Для закрытых видео VK — код из «Поделиться → Экспортировать».</p>
-      </fieldset>
-
-      <fieldset class="form-block">
+      <fieldset class="recipe-section">
         <legend>Ингредиенты</legend>
-        <div class="table-scroll">
-          <table class="form-table">
-            <thead>
-              <tr>
-                <th class="drag-cell"></th>
-                <th>Название</th>
-                <th class="col-amount">Кол-во</th>
-                <th class="col-unit">Ед. изм.</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="formIngredients"></tbody>
-          </table>
-        </div>
-        <button type="button" id="addIngredientBtn" class="btn btn-secondary btn-small">+ Ингредиент</button>
-        <p class="hint">Выберите продукт из базы, чтобы посчитались БЖУ и ГИ. Своё название тоже можно ввести — тогда оно попадёт в список без расчёта, а добавить его в базу можно в разделе «Продукты».</p>
+        <p class="hint" id="ingredientEntryHint">Укажите общее количество на всё блюдо. Для соли можно выбрать «по вкусу» без числа.</p>
+        <table class="form-table" aria-label="Продукты и количество">
+          <thead>
+            <tr>
+              <th class="drag-cell"></th>
+              <th>Продукт</th>
+              <th class="col-amount">Количество</th>
+              <th class="col-unit">Единица</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="formIngredients"></tbody>
+        </table>
+        <button type="button" id="addIngredientBtn" class="btn btn-secondary">Добавить продукт</button>
       </fieldset>
 
-      <fieldset class="form-block">
-        <legend>Шаги приготовления</legend>
+      <fieldset class="recipe-section">
+        <legend>Как готовить</legend>
+        <p class="hint">Опишите действие. Если продукт нужен несколько раз, откройте «Продукты шага» и укажите часть. Шаги можно добавить позже.</p>
         <div id="formSteps"></div>
-        <button type="button" id="addStepBtn" class="btn btn-secondary btn-small">+ Шаг</button>
+        <p id="partBalance" class="hint" role="status" hidden></p>
+        <button type="button" id="addStepBtn" class="btn btn-secondary">Добавить шаг</button>
       </fieldset>
+
+      <h3 class="recipe-extras-heading">По желанию</h3>
+      <details class="recipe-extra">
+        <summary>Порции, время, способ и вес блюда</summary>
+        <div class="form-row">
+          <label>Сколько порций получится
+            <input type="text" id="formServings" placeholder="Например, 4">
+          </label>
+          <label>Время приготовления
+            <input type="text" id="formTime" placeholder="Например, 30 мин">
+          </label>
+        </div>
+        <div class="form-row">
+          <div class="recipe-method">
+            <label for="formMethod">Способ приготовления</label>
+            <div class="method-row">
+              <select id="formMethod"></select>
+              <button type="button" id="methodFromSteps" class="btn btn-secondary btn-small" title="Взять способ самого долгого шага с нагревом">По шагам</button>
+            </div>
+            <p class="hint" id="methodHint" role="status"></p>
+          </div>
+          <label>Вес готового блюда, г
+            <input type="text" id="formYield" inputmode="decimal" autocomplete="off" placeholder="Например, 850" aria-describedby="yieldHelp">
+          </label>
+        </div>
+        <p class="hint" id="yieldHelp">Вес нужен для расчёта на 100 г. Если вы не взвешивали блюдо, оставьте поле пустым. Мы оценим вес по способу приготовления.</p>
+      </details>
+
+      <details class="recipe-extra">
+        <summary>Фото и видео блюда</summary>
+        <label for="formImage">Фото блюда</label>
+        <div class="media-input">
+          <input type="url" id="formImage" aria-label="Ссылка на фото блюда" placeholder="Ссылка на фото">
+          <input type="file" id="formImageFile" aria-label="Загрузить фото блюда" accept="image/*" class="file-input">
+        </div>
+        <img id="formImagePreview" class="media-preview hidden" alt="Фото блюда">
+        <label for="formVideo">Ссылка на видео</label>
+        <input type="text" id="formVideo" autocomplete="off" placeholder="https://…" aria-describedby="videoHelp">
+        <p class="hint" id="videoHelp">Вставьте ссылку на YouTube, Rutube, VK Видео или видеофайл. Для закрытого видео VK скопируйте код через «Поделиться» → «Экспортировать».</p>
+      </details>
+
+      <details class="recipe-extra">
+        <summary>Теги для поиска</summary>
+        <label for="formTags">Выберите из списка или напишите через запятую</label>
+        <input type="text" id="formTags" placeholder="быстро, сладкое, на пару" autocomplete="off">
+        <div class="tag-suggest" id="formTagSuggest"></div>
+      </details>
 
       <div class="modal-actions">
         <button type="button" id="cancelModalBtn" class="btn btn-secondary">Отмена</button>
@@ -519,7 +537,7 @@
       <fieldset class="form-block">
         <legend>Гликемический индекс</legend>
         <div class="media-input">
-          <input type="number" id="productGi" step="1" min="0" max="150" placeholder="0–150">
+          <input type="number" id="productGi" aria-label="Гликемический индекс" step="1" min="0" max="150" placeholder="0–150">
           <label class="checkbox-label">
             <input type="checkbox" id="productNoGi"> ГИ не определяется
           </label>
@@ -560,14 +578,14 @@
       <p>Книга будет храниться в вашем GitHub (секретный Gist) и синхронизироваться между устройствами. Для этого нужен токен GitHub.</p>
       <ol class="sync-steps">
         <li><a id="syncTokenLink" href="https://github.com/settings/tokens/new?scopes=gist&amp;description=%D0%A0%D0%B5%D1%86%D0%B5%D0%BF%D1%82%D1%8B" target="_blank" rel="noopener">Откройте страницу создания токена на GitHub</a> и войдите в аккаунт, если попросит.</li>
-        <li>В поле «Expiration» выберите «No expiration». Галочка «gist» уже стоит.</li>
+        <li>Укажите срок действия токена и оставьте только разрешение «gist».</li>
         <li>Нажмите «Generate token» внизу страницы и скопируйте токен.</li>
         <li>Вернитесь сюда и вставьте токен в поле ниже.</li>
       </ol>
       <p class="hint">Если токен уже создан на другом устройстве — просто вставьте тот же токен.</p>
 
       <label>Токен GitHub
-        <input type="text" id="syncToken" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…">
+        <input type="password" id="syncToken" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…">
       </label>
 
       <div class="modal-actions">
@@ -630,7 +648,7 @@
         <button id="importBtn" type="button" class="btn btn-secondary btn-small" title="Загрузить книгу из JSON-файла">Импорт из файла</button>
         <input type="file" id="importFile" accept="application/json,.json" hidden>
       </div>
-      <p class="hint">Файл — резервная копия всей книги: рецепты, свои продукты, настойки, журнал автоклава, имена и избранное.</p>
+      <p class="hint">В копию входят рецепты, свои продукты, меню, шаблоны, список покупок, кладовая, настойки, журнал автоклава, профили, избранное и заметки всех членов семьи.</p>
     </section>
 
     <div class="modal-actions">
@@ -646,28 +664,32 @@
 <datalist id="productCategoriesList"></datalist>
 <datalist id="recipeCategoriesList"></datalist>
 
-<script src="js/products.js?v=20261129142159"></script>
-<script src="js/store.js?v=20261122155827"></script>
-<script src="js/themes.js?v=20261122155827"></script>
-<script src="js/profiles.js?v=20261122155827"></script>
-<script src="js/merge.js?v=20261122155827"></script>
-<script src="js/sync.js?v=20261122155827"></script>
-<script src="js/nutrition.js?v=20261122155827"></script>
-<script src="js/recipes.js?v=20261129142159"></script>
-<script src="js/app.js?v=20261122155827"></script>
-<script src="js/stepsMeta.js?v=20261122155827"></script>
-<script src="js/recipesUi.js?v=20261122155827"></script>
-<script src="js/yieldUi.js?v=20261122155827"></script>
-<script src="js/productsUi.js?v=20261122155827"></script>
-<script src="js/tinctureCalc.js?v=20261122155827"></script>
-<script src="js/tinctureUi.js?v=20261122155827"></script>
-<script src="js/canningData.js?v=20261122155827"></script>
-<script src="js/canningCalc.js?v=20261122155827"></script>
-<script src="js/canningUi.js?v=20261122155827"></script>
-<script src="js/timers.js?v=20261122155827"></script>
-<script src="js/voice.js?v=20261122155827"></script>
-<script src="js/cookMode.js?v=20261122155827"></script>
-<script src="js/mobile.js?v=20261122155827"></script>
-<script src="js/menuUi.js?v=20261122155827"></script>
+<script src="js/products.js?v=20261213154145"></script>
+<script src="js/store.js?v=20261213154145"></script>
+<script src="js/themes.js?v=20261213154145"></script>
+<script src="js/profiles.js?v=20261213154145"></script>
+<script src="js/merge.js?v=20261213154145"></script>
+<script src="js/sync.js?v=20261213154145"></script>
+<script src="js/nutrition.js?v=20261213154145"></script>
+<script src="js/recipes.js?v=20261213154145"></script>
+<script src="js/app.js?v=20261213154145"></script>
+<script src="js/stepsMeta.js?v=20261213154145"></script>
+<script src="js/recipeParts.js?v=20261213154145"></script>
+<script src="js/recipeDraft.js?v=20261213154145"></script>
+<script src="js/recipesUi.js?v=20261213154145"></script>
+<script src="js/yieldUi.js?v=20261213154145"></script>
+<script src="js/productsUi.js?v=20261213154145"></script>
+<script src="js/tinctureCalc.js?v=20261213154145"></script>
+<script src="js/tinctureUi.js?v=20261213154145"></script>
+<script src="js/canningData.js?v=20261213154145"></script>
+<script src="js/canningCalc.js?v=20261213154145"></script>
+<script src="js/canningUi.js?v=20261213154145"></script>
+<script src="js/timers.js?v=20261213154145"></script>
+<script src="js/voice.js?v=20261213154145"></script>
+<script src="js/cookMode.js?v=20261213154145"></script>
+<script src="js/cookJournal.js?v=20261213154145"></script>
+<script src="js/cookIngredients.js?v=20261213154145"></script>
+<script src="js/mobile.js?v=20261213154145"></script>
+<script src="js/menuUi.js?v=20261213154145"></script>
 </body>
 </html>

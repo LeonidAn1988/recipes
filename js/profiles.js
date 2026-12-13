@@ -18,8 +18,13 @@ function currentMember() {
 }
 
 function setCurrentMember(id) {
-  if (id) localStorage.setItem(PROFILE_KEY, id);
-  else localStorage.removeItem(PROFILE_KEY);
+  try {
+    if (id) localStorage.setItem(PROFILE_KEY, id);
+    else localStorage.removeItem(PROFILE_KEY);
+  } catch {
+    alert("Не удалось сменить профиль. Проверьте свободное место и доступ к хранилищу браузера.");
+    return false;
+  }
   updateProfileChip();
   // У каждого члена семьи своё оформление — применяем его при выборе.
   const member = id ? loadProfiles().members.find(m => m.id === id) : null;
@@ -39,16 +44,15 @@ function addMember(name) {
   if (existing) return existing;
   const member = { id: newId("m"), name: clean, updatedAt: new Date().toISOString() };
   data.members.push(member);
-  saveSection("profiles", data);
-  return member;
+  return saveSection("profiles", data) ? member : null;
 }
 
 function removeMember(id) {
   const data = loadProfiles();
   data.members = data.members.filter(m => m.id !== id);
-  addTombstone(id);
   delete data.favorites[id];
-  saveSection("profiles", data);
+  if (data.notes) delete data.notes[id];
+  if (!saveSection("profiles", data)) return;
   if (localStorage.getItem(PROFILE_KEY) === id) setCurrentMember(null);
 }
 
@@ -84,13 +88,13 @@ function memberNote(recipeId) {
 
 function saveMemberNote(recipeId, text) {
   const me = currentMember();
-  if (!me) return;
+  if (!me) return false;
   const data = loadProfiles();
   data.notes = data.notes || {};
   data.notes[me.id] = data.notes[me.id] || {};
   if (text.trim()) data.notes[me.id][recipeId] = text;
   else delete data.notes[me.id][recipeId];
-  saveSection("profiles", data);
+  return saveSection("profiles", data);
 }
 
 // Автор записи — id текущего члена семьи (или null, если «кто я» не выбран).
@@ -137,20 +141,7 @@ function toggleFavorite(recipeId) {
   if (list.has(recipeId)) list.delete(recipeId);
   else list.add(recipeId);
   data.favorites[me.id] = [...list];
-  saveSection("profiles", data);
-  return true;
-}
-
-// Удалённый рецепт убираем из избранного у всех.
-function forgetRecipeInFavorites(recipeId) {
-  const data = loadProfiles();
-  let changed = false;
-  Object.keys(data.favorites).forEach(member => {
-    const before = data.favorites[member].length;
-    data.favorites[member] = data.favorites[member].filter(id => id !== recipeId);
-    if (data.favorites[member].length !== before) changed = true;
-  });
-  if (changed) saveSection("profiles", data);
+  return saveSection("profiles", data);
 }
 
 // --- Окно «Настройки» ---
@@ -159,9 +150,11 @@ function initProfilesUi() {
   el("settingsBtn").addEventListener("click", () => openSettings());
   el("profileChip").addEventListener("click", () => openSettings());
   el("closeSettingsBtn").addEventListener("click", closeSettings);
-  el("settingsModal").addEventListener("click", e => {
-    if (e.target === el("settingsModal")) closeSettings();
-  });
+  // Отмена, Escape, переход назад и закрытие по фону проходят разными путями.
+  const settings = el("settingsModal");
+  new MutationObserver(() => {
+    if (settings.classList.contains("hidden")) pendingFavorite = null;
+  }).observe(settings, { attributes: true, attributeFilter: ["class"] });
   el("addMemberForm").addEventListener("submit", e => {
     e.preventDefault();
     const member = addMember(el("newMemberName").value);
@@ -230,10 +223,10 @@ function renderMemberList() {
     del.type = "button";
     del.className = "btn-icon";
     del.textContent = "✕";
-    del.title = `Удалить «${m.name}» вместе с избранным`;
+    del.title = `Удалить «${m.name}» вместе с избранным и заметками`;
     del.setAttribute("aria-label", del.title);
     del.addEventListener("click", () => {
-      if (!confirm(`Удалить «${m.name}» вместе с избранным? Оно удалится на всех устройствах.`)) return;
+      if (!confirm(`Удалить «${m.name}» вместе с избранным и заметками? Они удалятся на всех устройствах.`)) return;
       removeMember(m.id);
       renderMemberList();
       render();

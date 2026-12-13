@@ -2,8 +2,11 @@
 // отдельный экран с «Назад», лист фильтров, меню «⋯» у рецепта.
 // На компьютере всё это скрыто стилями и не мешает.
 
-const MOBILE_QUERY = window.matchMedia("screen and (max-width: 760px)");
+const MOBILE_MAX_WIDTH = 760;
+const MOBILE_QUERY = window.matchMedia(`screen and (max-width: ${MOBILE_MAX_WIDTH}px)`);
 let listScrollY = 0;
+let openedRecipeId = null; // Только явный выбор, без восстановления из sessionStorage.
+let detailAnchor = null;
 
 // --- История переходов ---
 // Каждое окно, лист, режим готовки и экран рецепта — отдельный шаг в истории
@@ -45,10 +48,11 @@ function syncOverlayHistory() {
     ignorePops++;
     history.go(-extra);
   }
+  showRotatedRecipe();
 }
 
 function onPopState() {
-  if (ignorePops > 0) { ignorePops--; return; }
+  if (ignorePops > 0) { ignorePops--; showRotatedRecipe(); return; }
   // Браузер уже ушёл на шаг назад: если это был шаг слоя — закрываем верхний слой.
   if (historyDepth > 0) {
     historyDepth--;
@@ -75,9 +79,12 @@ function onPopState() {
 
 // Уход с экрана рецепта не через «Назад» (например, другая вкладка) —
 // убираем его шаг из истории, чтобы «Назад» не упирался в пустой шаг.
-function leaveMobileDetail() {
+function leaveMobileDetail(restoreList = false) {
+  openedRecipeId = null;
+  detailAnchor = null;
   if (!document.body.classList.contains("mobile-detail")) return;
-  document.body.classList.remove("mobile-detail");
+  if (restoreList) closeMobileDetail();
+  else document.body.classList.remove("mobile-detail");
   if (history.state && history.state.recipeDetail) {
     ignorePops++;
     history.back();
@@ -88,28 +95,149 @@ function isMobile() {
   return MOBILE_QUERY.matches;
 }
 
+// Если хватает высоты, показываем и соседние поля того же ингредиента.
+// Прокручиваем только открытую форму и только когда клавиатура или фокус
+// изменились. Обычную прокрутку пальцем оставляем пользователю.
+function revealEditingField(field) {
+  if (field !== document.activeElement) return;
+  if (field.id === "cookNote") {
+    field.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  if (field === el("productSearch")) return revealProductResults();
+  const form = field.closest(".modal-content");
+  if (!form || !form.getClientRects().length) return;
+  const frame = form.getBoundingClientRect();
+  const buttons = form.querySelector(".modal-actions");
+  const inset = frame.height < 130 ? 3 : 8;
+  const top = frame.top + inset;
+  const bottom = Math.min(frame.bottom, buttons?.getBoundingClientRect().top ?? frame.bottom) - inset;
+  const row = field.closest("#formIngredients tr, #tnIngredients tr, .portion-line")?.getBoundingClientRect();
+  const target = row && row.height <= bottom - top ? row : field.getBoundingClientRect();
+  if (target.height > bottom - top) return;
+  if (target.bottom > bottom) form.scrollTop += Math.ceil(target.bottom - bottom);
+  else if (target.top < top) form.scrollTop -= Math.ceil(top - target.top);
+}
+
 function initMobile() {
+  // Позицию списка возвращаем сами. Иначе после закрытия окна браузер
+  // может прокрутить уже другой раздел к старой позиции рецепта.
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   // После перезагрузки шаги истории от прошлой страницы уже не наши.
   if (history.state && (history.state.recipeDetail || history.state.overlay)) history.replaceState(null, "");
   historyDepth = 0;
   overlayDepth = 0;
   window.addEventListener("popstate", onPopState);
 
-  // Открыта экранная клавиатура — прячем фиксированные панели.
-  document.addEventListener("focusin", e => {
-    if (isMobile() && /^(input|textarea|select)$/i.test(e.target.tagName) && !/checkbox|radio|file/.test(e.target.type)) {
-      document.body.classList.add("kb-open");
+  // В Huawei Browser клавиатура уменьшает и innerHeight, и visualViewport.
+  // При повороте с открытой клавиатурой высота меняется несколько раз.
+  // Например, 55 → 320 → 108. Первая высота ещё не означает полный экран.
+  const viewport = window.visualViewport;
+  const touch = window.matchMedia("(pointer: coarse)");
+  let baseWidth = window.innerWidth;
+  let baseHeight = window.innerHeight;
+  let previousSize = null;
+  let blurTimer;
+  let editingField = null;
+  let editingHeight = 0;
+  const syncKeyboard = () => {
+    const active = document.activeElement;
+    const editing = active?.matches("textarea, input:not([type=checkbox],[type=radio],[type=file],[type=button],[type=submit],[type=range],[type=date])") && !active.readOnly;
+    const body = document.body;
+    const wasOpen = body.classList.contains("kb-open");
+    const resized = Math.abs(baseWidth - window.innerWidth) > 2;
+    if (resized) {
+      const previous = previousSize;
+      previousSize = { width: baseWidth, height: baseHeight };
+      baseWidth = window.innerWidth;
+      baseHeight = window.innerHeight;
+      if (editing && wasOpen && touch.matches) {
+        if (previous && Math.abs(previous.width - baseWidth) <= 2) {
+          baseHeight = Math.max(baseHeight, previous.height);
+        } else if (Math.abs(screen.width - baseWidth) < 64 && screen.height - baseHeight > 160) {
+          // При первом повороте браузер может пропустить полную высоту.
+          // Учитываем место для адресной строки и системных панелей.
+          baseHeight = screen.height - 60;
+        }
+      }
+    } else if (editing || wasOpen) {
+      baseHeight = Math.max(baseHeight, window.innerHeight);
+    } else {
+      baseHeight = window.innerHeight;
     }
+    const height = viewport?.height || window.innerHeight;
+    const covered = window.innerHeight - height > 100;
+    const shrunk = touch.matches && baseHeight - height > 100;
+    const open = Boolean((editing || (blurTimer && wasOpen)) && (!viewport || Math.abs(viewport.scale - 1) < 0.02) &&
+      (covered || shrunk));
+    if (!open && !editing) baseHeight = window.innerHeight;
+    const compact = open && height < 240;
+    const alignSearch = active === el("searchInput") && (resized || (open && editingHeight !== height));
+    document.body.classList.toggle("kb-open", open);
+    body.classList.toggle("kb-compact", compact);
+    if (open) {
+      body.style.setProperty("--visible-height", height + "px");
+      body.style.setProperty("--visible-top", (viewport?.offsetTop || 0) + "px");
+      if (editing && (editingField !== active || editingHeight !== height)) {
+        editingField = active;
+        editingHeight = height;
+        requestAnimationFrame(() => revealEditingField(active));
+      }
+    } else {
+      editingField = null;
+      document.body.style.removeProperty("--visible-height");
+      document.body.style.removeProperty("--visible-top");
+      // При закрытии клавиатуры снова закрепляется панель сохранения,
+      // а длинные названия меняют высоту строк выше вопроса об остатке.
+      if (wasOpen && active?.matches("#partReview strong")) {
+        requestAnimationFrame(() => {
+          if (active === document.activeElement) active.closest("#partReview")?.scrollIntoView({ block:"start" });
+        });
+      }
+    }
+    // Браузер может сам сдвинуть поле под закреплённую шапку при повороте.
+    // Выравниваем только после смены размера, сохраняя прокрутку пальцем.
+    if (alignSearch) requestAnimationFrame(() => {
+      if (active === document.activeElement) showFirstRecipeResult();
+    });
+  };
+  viewport?.addEventListener("resize", syncKeyboard);
+  viewport?.addEventListener("scroll", syncKeyboard);
+  window.addEventListener("resize", syncKeyboard);
+  document.addEventListener("focusin", () => {
+    if (document.activeElement?.matches("textarea, input")) {
+      clearTimeout(blurTimer);
+      blurTimer = null;
+    }
+    syncKeyboard();
   });
   document.addEventListener("focusout", () => {
-    setTimeout(() => {
-      const a = document.activeElement;
-      if (!a || !/^(input|textarea|select)$/i.test(a.tagName)) document.body.classList.remove("kb-open");
-    }, 50);
+    // Между касанием результата и click не сдвигаем список под пальцем.
+    clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => { blurTimer = null; syncKeyboard(); }, 320);
   });
+  // При вводе граммов над строкой меняется сводка шага. Если текст
+  // перенёсся, поправляем позицию один раз после пересчёта размеров.
+  el("formSteps").addEventListener("input", ({ target }) => {
+    if (target.matches(".portion-value") && document.body.classList.contains("kb-compact")) {
+      requestAnimationFrame(() => revealEditingField(target));
+    }
+  });
+  const actions = el("recipeDetailActions");
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      if (isMobile() && actions.offsetHeight && !actions.classList.contains("more-open")) {
+        document.body.style.setProperty("--actions-h", actions.offsetHeight + "px");
+      }
+    }).observe(actions);
+  }
 
   // Калькулятор выхода: на компьютере раскрыт, как раньше; на телефоне свёрнут.
   el("yieldDetails").open = !isMobile();
+  // В двух колонках ввод нового запроса возвращает пользователя к списку.
+  el("searchInput").addEventListener("input", () => {
+    if (!isMobile()) leaveMobileDetail();
+  });
 
   // Нижняя панель вкладок.
   el("tabBar").addEventListener("click", e => {
@@ -146,7 +274,7 @@ function initMobile() {
   });
 
   // Лист фильтров.
-  el("filtersBtn").addEventListener("click", () => setFiltersOpen(true));
+  el("filtersBtn").addEventListener("click", () => setFiltersOpen(el("filtersBtn").getAttribute("aria-expanded") !== "true"));
   el("filtersDoneBtn").addEventListener("click", () => setFiltersOpen(false));
   el("filtersBackdrop").addEventListener("click", () => setFiltersOpen(false));
   el("filtersResetBtn").addEventListener("click", () => {
@@ -154,6 +282,7 @@ function initMobile() {
     setFiltersOpen(false);
   });
   document.addEventListener("keydown", e => {
+    if (e.defaultPrevented || visibleModals().length || document.body.classList.contains("cook-open")) return;
     if (e.key === "Tab" && document.body.classList.contains("filters-open")) {
       const panel = el("filtersPanel");
       const focusable = [...panel.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')]
@@ -170,7 +299,7 @@ function initMobile() {
       return;
     }
     if (e.key !== "Escape") return;
-    if (document.body.classList.contains("filters-open")) setFiltersOpen(false);
+    if (el("filtersBtn").getAttribute("aria-expanded") === "true") setFiltersOpen(false);
     const actionsBar = document.querySelector("#recipeDetail .detail-actions");
     if (actionsBar.classList.contains("more-open")) {
       actionsBar.classList.remove("more-open");
@@ -180,7 +309,6 @@ function initMobile() {
   });
 
   // Меню «⋯» у рецепта: редкие действия (в меню, печать, изменить, удалить).
-  const actions = document.querySelector("#recipeDetail .detail-actions");
   el("moreActionsBtn").addEventListener("click", e => {
     e.stopPropagation();
     const open = !actions.classList.contains("more-open");
@@ -209,18 +337,80 @@ function initMobile() {
     el("ingFullBtn").textContent = full ? "Коротко" : "КБЖУ по продуктам";
   });
 
+  // В одной колонке прокручивается окно, в двух — только правая колонка.
+  // К моменту смены media query браузер уже мог обнулить прежнюю прокрутку.
+  const content = document.querySelector(".content");
+  const rememberPosition = event => {
+    // В WebKit scroll прежнего контейнера приходит до обновления matches.
+    const narrow = window.innerWidth <= MOBILE_MAX_WIDTH;
+    if (!openedRecipeId || (event.currentTarget === window) !== narrow || overlayDepth) return;
+    if (!(narrow ? window.scrollY : content.scrollTop)) {
+      detailAnchor = null;
+      return;
+    }
+    const frame = content.getBoundingClientRect();
+    const top = narrow ? 0 : frame.top;
+    const bottom = narrow ? window.innerHeight : frame.bottom;
+    const y = (top + bottom) / 2;
+    const amount = el("yieldAmount").getBoundingClientRect();
+    detailAnchor = amount.height && amount.top <= y && y <= amount.bottom ? el("yieldAmount")
+      : document.elementFromPoint(frame.left + frame.width / 2, y)?.closest(".step-item, tr, summary, p, label, h3, img");
+  };
+  window.addEventListener("scroll", rememberPosition, { passive: true });
+  content.addEventListener("scroll", rememberPosition, { passive: true });
+
   MOBILE_QUERY.addEventListener("change", () => {
-    if (document.body.classList.contains("filters-open")) setFiltersOpen(false);
-    if (!isMobile()) leaveMobileDetail();
-    el("yieldDetails").open = !isMobile();
+    if (el("filtersBtn").getAttribute("aria-expanded") === "true") setFiltersOpen(false);
+    actions.classList.remove("more-open");
+    el("moreActionsBtn").setAttribute("aria-expanded", "false");
+    syncKeyboard();
+    if (!openedRecipeId) {
+      el("yieldDetails").open = !isMobile();
+      el("nutritionDetails").open = !isMobile();
+      return;
+    }
+    if (!isMobile() || document.body.classList.contains("mobile-detail")) restoreDetailPosition();
+    else showRotatedRecipe();
   });
 }
 
+function restoreDetailPosition() {
+  // Пока идёт ввод, браузер сам старается показать поле. По окончании
+  // ввода возвращаем в центр видимый шаг или строку рецепта.
+  const anchor = document.activeElement === el("yieldAmount") ? document.activeElement : detailAnchor;
+  if (anchor && el("recipeDetail").contains(anchor)) anchor.scrollIntoView({ block: "center" });
+  else if (isMobile()) window.scrollTo(0, 0);
+  else document.querySelector(".content").scrollTop = 0;
+}
+
+// Если рецепт выбран в двух колонках, добавляем шаг только при переходе
+// к одной колонке. Открытое окно должно остаться верхним шагом до закрытия.
+function showRotatedRecipe() {
+  if (!isMobile() || !openedRecipeId || openedRecipeId !== selectedId ||
+      document.body.classList.contains("mobile-detail") || overlayDepth || historyDepth ||
+      ignorePops || visibleModals().length || document.body.classList.contains("cook-open")) return;
+  history.pushState({ recipeDetail: selectedId }, "");
+  document.body.classList.add("mobile-detail");
+  restoreDetailPosition();
+}
+
 function openMobileDetail() {
-  if (!isMobile() || !selectedId) return;
+  if (!selectedId) return;
+  openedRecipeId = selectedId;
+  detailAnchor = null;
+  if (!isMobile()) {
+    listScrollY = null;
+    if (history.state?.recipeDetail) history.replaceState({ recipeDetail: selectedId }, "");
+    return;
+  }
   if (!document.body.classList.contains("mobile-detail")) {
     listScrollY = window.scrollY;
-    history.pushState({ recipeDetail: selectedId }, "");
+    // Сохранение нового рецепта заменяет редактор карточкой. Если просто
+    // добавить шаг, отложенный history.go при закрытии формы уберёт карточку.
+    if (historyDepth > 0 && history.state?.overlay && !visibleModals().length) {
+      historyDepth--;
+      history.replaceState({ recipeDetail: selectedId }, "");
+    } else history.pushState({ recipeDetail: selectedId }, "");
   }
   document.body.classList.add("mobile-detail");
   window.scrollTo(0, 0);
@@ -232,17 +422,29 @@ function openMobileDetail() {
 
 function closeMobileDetail() {
   if (!document.body.classList.contains("mobile-detail")) return;
+  openedRecipeId = null;
+  detailAnchor = null;
   document.body.classList.remove("mobile-detail");
   const y = listScrollY;
   requestAnimationFrame(() => {
-    window.scrollTo(0, y);
-    const item = document.querySelector(`.recipe-item[data-recipe-id="${selectedId}"]`);
+    const item = document.querySelector(`.recipe-item[data-recipe-id="${CSS.escape(String(selectedId))}"]`);
+    if (y === null && item) item.scrollIntoView({ block: "center" });
+    else window.scrollTo(0, y || 0);
     if (item) item.focus({ preventScroll: true });
   });
 }
 
-function setFiltersOpen(open) {
+function setFiltersOpen(open, returnFocus = true) {
   const was = document.body.classList.contains("filters-open");
+  const sidebar = el("filtersPanel").closest(".sidebar");
+  sidebar.classList.toggle("filters-expanded", open && !isMobile());
+  if (!isMobile() && !was) {
+    // Кнопка закреплена и может быть нажата далеко от начала списка.
+    sidebar.scrollTop = 0;
+    el("filtersBtn").setAttribute("aria-expanded", String(open));
+    if (!open && returnFocus) el("filtersBtn").focus({ preventScroll: true });
+    return;
+  }
   document.body.classList.toggle("filters-open", open);
   if (open && !was) overlayOpened();
   if (!open && was) overlayClosed();
@@ -255,11 +457,16 @@ function setFiltersOpen(open) {
     panel.removeAttribute("aria-modal");
   }
   // Пока лист открыт, остальное недоступно для Tab и диктора.
-  [document.querySelector(".app-header"), el("tabBar"), el("recipeList"), document.querySelector(".list-toolbar"), el("activeFilters"), el("addRecipeBtn"), el("timerBar")]
+  [document.querySelector(".app-header"), el("tabBar"), el("recipeList"), document.querySelector(".recipe-search"), el("activeFilters"), el("addRecipeBtn"), el("timerBar")]
     .forEach(n => { if (n) n.inert = open; });
   el("filtersBtn").setAttribute("aria-expanded", String(open));
-  if (open) setTimeout(() => el("filtersDoneBtn").focus(), 0);
-  else if (isMobile()) el("filtersBtn").focus();
+  if (open) {
+    panel.scrollTop = 0;
+    setTimeout(() => { if (document.body.classList.contains("filters-open")) el("filtersDoneBtn").focus({ preventScroll: true }); }, 0);
+  } else if (returnFocus && isMobile()) {
+    if (was && sidebar.classList.contains("has-query")) showFirstRecipeResult();
+    el("filtersBtn").focus({ preventScroll: true });
+  }
 }
 
 function updateMoreSyncLabel() {

@@ -63,7 +63,7 @@ function abvFromMassFraction(w) {
 // Сколько воды долить к volume мл крепостью fromAbv, чтобы получить toAbv.
 // Возвращает { water, finalVolume } в мл или { error }.
 function diluteSpirit(volume, fromAbv, toAbv) {
-  if (!(volume > 0)) return { error: "Укажите объём спирта." };
+  if (!(volume > 0) || !Number.isFinite(volume)) return { error: "Укажите объём спирта." };
   if (!(fromAbv > 0 && fromAbv <= 100)) return { error: "Крепость исходного спирта — от 0 до 100 %." };
   if (!(toAbv > 0)) return { error: "Укажите желаемую крепость." };
   if (toAbv >= fromAbv) return { error: "Желаемая крепость должна быть ниже исходной — водой крепость только понижают." };
@@ -85,12 +85,14 @@ function diluteSpirit(volume, fromAbv, toAbv) {
 // процеживания.
 function mixTincture(parts) {
   const keys = ["spiritVolume", "spiritAbv", "water", "syrupSugar", "syrupWater", "juice", "berries", "berryJuicePercent"];
-  const p = Object.fromEntries(keys.map(k => [k, Number(parts[k]) || 0]));
+  const p = Object.fromEntries(keys.map(k => [k, Number(parts[k] ?? 0)]));
+  if (keys.some(k => !Number.isFinite(p[k]) || p[k] < 0)) return { error: "Проверьте значения. Введите числа не меньше нуля." };
   if (!(p.spiritVolume > 0) || !(p.spiritAbv > 0)) return { error: "Укажите объём и крепость основы." };
+  if (p.spiritAbv > 100 || p.berryJuicePercent > 100) return { error: "Крепость и доля сока не могут превышать 100 %." };
 
   const ethanolMass = p.spiritVolume * p.spiritAbv / 100 * ETHANOL_DENSITY;
   const spiritMass = p.spiritVolume * alcoholDensity(p.spiritAbv);
-  const berryJuice = p.berries * Math.min(Math.max(p.berryJuicePercent, 0), 100) / 100;
+  const berryJuice = p.berries * p.berryJuicePercent / 100;
   const waterMass = (spiritMass - ethanolMass)
     + (p.water + p.syrupWater + p.juice) * WATER_DENSITY
     + berryJuice;
@@ -109,8 +111,12 @@ function mixTincture(parts) {
 
 // Даты: закладка + дни настаивания = процеживание, + дни отдыха = готово.
 function addDays(isoDate, days) {
-  const d = new Date(isoDate + "T12:00:00");
-  d.setDate(d.getDate() + (Number(days) || 0));
+  const d = new Date(isoDate + "T00:00:00Z");
+  if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0, 10) !== isoDate) return "";
+  const count = Number(days ?? 0);
+  if (!Number.isSafeInteger(count) || count < 0) return "";
+  d.setUTCDate(d.getUTCDate() + count);
+  if (!Number.isFinite(d.getTime()) || d.getUTCFullYear() > 9999) return "";
   return d.toISOString().slice(0, 10);
 }
 
@@ -123,9 +129,12 @@ function tinctureSchedule(startDate, infuseDays, restDays) {
 // фактической даты процеживания — процедить можно раньше или позже плана.
 function bottleStage(bottle, today) {
   if (bottle.finished) return "finished";
-  const { strain } = tinctureSchedule(bottle.startDate, bottle.infuseDays, bottle.restDays);
+  const { strain, ready } = tinctureSchedule(bottle.startDate, bottle.infuseDays, bottle.restDays);
+  if (!ready) return "invalid";
   if (bottle.strained) {
-    return today < addDays(bottle.strainedOn || strain, bottle.restDays) ? "resting" : "ready";
+    const actual = addDays(bottle.strainedOn || strain, bottle.restDays);
+    if (!actual) return "invalid";
+    return today < actual ? "resting" : "ready";
   }
   return today < strain ? "infusing" : "strain-due";
 }

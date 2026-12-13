@@ -6,6 +6,26 @@
 const SAFETY_OPEN_KEY = "recipes.canning.safetyOpen";
 let makerOnlyMine = false;
 
+// В старых режимах и партиях не записывали модель. Нельзя приписывать им
+// текущую настройку семьи: аппарат мог смениться после создания записи.
+function cannerModel(record) {
+  return typeof record?.model === "string" ? record.model.trim() : "";
+}
+
+function cannerModelLabel(record) {
+  const model = cannerModel(record);
+  return model ? `Модель «${model}»` : "Модель не указана";
+}
+
+function resetMakerForm(form) {
+  form.reset();
+  delete form.dataset.editId;
+  delete form.dataset.customModel;
+  form.elements.modeModel.value = canningSettings().model;
+  form.querySelector('[type="submit"]').textContent = "Добавить режим";
+  form.querySelector('[data-act="cancel-maker"]').classList.add("hidden");
+}
+
 function initCanningUi() {
   document.body.insertAdjacentHTML("beforeend", `
 <div id="batchModal" class="modal hidden">
@@ -13,6 +33,9 @@ function initCanningUi() {
     <h2 id="batchModalTitle">Записать партию</h2>
     <form id="batchLogForm">
       <p class="hint" id="batchModeLine"></p>
+      <label id="batchModelField">Модель автоклава для этой партии
+        <input type="text" id="blModel" placeholder="Модель не указана">
+      </label>
       <div class="form-row">
         <label>Дата <input type="date" id="blDate" required></label>
         <label>Банок <input type="text" id="blJars" inputmode="numeric" required></label>
@@ -29,7 +52,7 @@ function initCanningUi() {
 </div>`);
   el("batchLogForm").addEventListener("submit", saveBatchLog);
   el("batchModal").addEventListener("click", e => {
-    if (e.target.hasAttribute("data-close")) closeModal(el("batchModal"), true);
+    if (e.target.hasAttribute("data-close")) closeModal(el("batchModal"));
   });
   el("canningPage").addEventListener("change", onCanningChange);
   el("canningPage").addEventListener("input", onCanningInput);
@@ -39,18 +62,20 @@ function initCanningUi() {
     e.preventDefault();
     const f = e.target;
     const val = n => f.querySelector(`[name="${n}"]`).value.trim();
+    if (!val("product")) return journalError(f.elements.product, "Введите название продукта.");
+    if (!val("jar")) return journalError(f.elements.jar, "Введите объём банки.");
+    if (!checkJournalNumber(f.elements.temp, { positive: true }) ||
+        !checkJournalNumber(f.elements.minutes, { positive: true, integer: true })) return;
     const temp = parseAmount(val("temp"));
-    const minutes = Math.round(parseAmount(val("minutes")));
-    if (!(temp > 0) || !(minutes > 0)) return;
+    const minutes = parseAmount(val("minutes"));
     const modes = canningSettings().makerModes;
-    const entry = { product: val("product"), jar: val("jar"), temp, minutes, note: val("note"), video: val("video"), updatedAt: new Date().toISOString() };
+    const entry = { model: val("modeModel"), product: val("product"), jar: val("jar"), temp, minutes, note: val("note"), video: val("video"), updatedAt: new Date().toISOString() };
     const existing = modes.find(m => m.id === f.dataset.editId);
+    if (f.dataset.editId && !existing) return alert("Режим удалён. Отмените правку и проверьте список.");
     if (existing) Object.assign(existing, entry);
     else modes.push({ id: newId("mm"), createdBy: currentMemberId(), ...entry });
-    saveCanningSettings({ makerModes: modes });
-    f.reset();
-    f.dataset.editId = "";
-    f.querySelector('[type="submit"]').textContent = "Добавить режим";
+    if (!saveCanningSettings({ makerModes: modes })) return;
+    resetMakerForm(f);
     renderMakerModes();
   });
   el("canningPage").addEventListener("toggle", e => {
@@ -67,20 +92,27 @@ function canningSettings() {
     jarId: CANNING_JARS.some(j => j.id === s.jarId) ? s.jarId : "470",
     gauge: s.gauge || "weighted",
     elevation: s.elevation ?? 150,
-    capacity: s.capacity || 7,
+    capacity: s.capacity ?? 7,
     rawKg: s.rawKg ?? "",
     perJar: s.perJar ?? "",
-    canner: CANNER_TYPES[s.canner] ? s.canner : "stovetop",
-    lids: LID_TYPES[s.lids] ? s.lids : "two-piece",
-    model: s.model || "",
+    canner: s.canner ?? "stovetop",
+    lids: s.lids ?? "two-piece",
+    model: cannerModel(s),
     makerModes: Array.isArray(s.makerModes) ? s.makerModes : []
   };
 }
 
 function saveCanningSettings(patch) {
   const data = loadSection("canning");
-  data.settings = { ...canningSettings(), ...patch };
-  saveSection("canning", data);
+  const previous = canningSettings();
+  data.settings = { ...previous, ...patch };
+  if (saveSection("canning", data)) return true;
+  // При переполнении хранилища расчёт и поля должны остаться согласованными.
+  for (const name of Object.keys(patch)) {
+    const field = el("canningPage").querySelector(`[name="${name}"]`);
+    if (field) field.form.elements[name].value = previous[name];
+  }
+  return false;
 }
 
 function safetyOpen() {
@@ -140,12 +172,13 @@ function renderCanningView() {
     </section>
 
     <section class="tn-section" id="makerSection">
-      <h3>Режимы из инструкции автоклава${s.model ? ` «${esc(s.model)}»` : ""}</h3>
+      <h3>Режимы из инструкций автоклавов</h3>
       <p class="hint">Перепишите режимы из инструкции к вашему автоклаву — они будут под рукой у всей семьи. Это данные производителя: независимо их никто не проверял. Если в инструкции нет режима для продукта или банки — такой продукт в этом автоклаве не консервируйте.</p>
       <div class="chip-row section-filters" id="makerFilters"></div>
       <div id="makerModes"></div>
       <form class="calc-card maker-form" id="makerForm">
         <div class="calc-fields">
+          <label class="span-2">Модель из инструкции <input type="text" name="modeModel" value="${esc(s.model)}" placeholder="Можно указать позже"></label>
           <label class="span-2">Продукт <input type="text" name="product" required placeholder="например, тушёнка из говядины"></label>
           <label>Банка <input type="text" name="jar" required placeholder="0,5 л"></label>
           <label>Температура, °C <input type="text" inputmode="decimal" name="temp" required placeholder="120"></label>
@@ -154,6 +187,7 @@ function renderCanningView() {
           <label class="span-2">Видео <input type="text" name="video" autocomplete="off" placeholder="Ссылка на YouTube, Rutube, VK Видео или .mp4"></label>
         </div>
         <button type="submit" class="btn btn-secondary btn-small">Добавить режим</button>
+        <button type="button" class="btn btn-secondary btn-small hidden" data-act="cancel-maker">Отменить правку</button>
       </form>
     </section>
 
@@ -176,6 +210,10 @@ function renderCanningView() {
       <div id="batchJournal"></div>
     </section>`;
 
+  // Не показываем первый пункт как выбранный при неизвестном значении из файла.
+  el("cannerForm").elements.canner.value = s.canner;
+  el("cannerForm").elements.lids.value = s.lids;
+  el("canningForm").elements.productId.value = s.productId;
   updateCanningResult();
   renderMakerModes();
   renderBatchJournal();
@@ -197,15 +235,16 @@ function renderMakerModes() {
   box.innerHTML = modes.length ? `<ul class="bottle-list maker-list">${modes.map(m => `<li class="bottle">
       <div class="bottle-main">
         <span class="bottle-title">${esc(m.product)}</span>
+        <div><strong>${esc(cannerModelLabel(m))}</strong></div>
         <span class="stage">по данным производителя</span>
         ${authorName(m.createdBy) ? `<span class="stage">добавил(а): ${esc(authorName(m.createdBy))}</span>` : ""}
         <div class="bottle-facts">${esc(m.jar)} · <strong>${esc(formatAmount(m.temp))} °C</strong> · <strong>${esc(m.minutes)} мин</strong> выдержки${m.note ? " · " + esc(m.note) : ""}</div>
-        ${m.video ? `<details class="maker-video"><summary>Видео</summary><div data-video-for="${m.id}"></div></details>` : ""}
+        ${m.video ? `<details class="maker-video"><summary>Видео</summary><div data-video-for="${esc(m.id)}"></div></details>` : ""}
       </div>
       <div class="bottle-actions">
-        <button type="button" class="btn btn-secondary btn-small" data-act="log-maker" data-id="${m.id}">Записать партию</button>
-        <button type="button" class="btn btn-secondary btn-small" data-act="edit-maker" data-id="${m.id}">Изменить</button>
-        <button type="button" class="btn-icon" data-act="del-maker" data-id="${m.id}" aria-label="Удалить режим" title="Удалить режим">✕</button>
+        <button type="button" class="btn btn-secondary btn-small" data-act="log-maker" data-id="${esc(m.id)}">Записать партию</button>
+        <button type="button" class="btn btn-secondary btn-small" data-act="edit-maker" data-id="${esc(m.id)}">Изменить</button>
+        <button type="button" class="btn-icon" data-act="del-maker" data-id="${esc(m.id)}" aria-label="Удалить режим" title="Удалить режим">✕</button>
       </div>
     </li>`).join("")}</ul>` : `<p class="hint">${makerOnlyMine ? "Вы пока не добавили своих режимов." : "Пока режимов нет."}</p>`;
   mountVideos(box, id => modes.find(m => m.id === id));
@@ -294,7 +333,8 @@ function currentBatch(mode) {
   const s = canningSettings();
   const jar = CANNING_JARS.find(j => j.id === s.jarId);
   const product = mode ? mode.product : CANNING_PRODUCTS.find(p => p.id === s.productId);
-  return canningBatch(parseAmount(String(s.rawKg)), parseAmount(String(s.perJar)) || defaultPerJar(jar), parseAmount(String(s.capacity)), product, jar);
+  const perJar = String(s.perJar).trim() ? parseAmount(s.perJar) : defaultPerJar(jar);
+  return canningBatch(parseAmount(s.rawKg), perJar, parseAmount(s.capacity), product, jar);
 }
 
 // --- Журнал партий ---
@@ -309,10 +349,11 @@ function renderBatchJournal() {
   const today = todayIso();
   box.innerHTML = `<ul class="bottle-list">${batches.map(b => {
     const best = addMonths(b.date, 12);
-    const stale = today > best && b.left > 0;
+    const stale = best && today > best && b.left > 0;
     return `<li class="bottle${b.left === 0 ? " bottle-finished" : ""}">
       <div class="bottle-main">
         <span class="bottle-title">${esc(b.label)}</span>
+        <div>${esc(cannerModelLabel(b))}</div>
         ${stale ? `<span class="stage stage-strain-due">съесть в первую очередь</span>` : ""}
         ${b.left === 0 ? `<span class="stage">съедено</span>` : ""}
         <div class="bottle-facts">${esc(ruDate(b.date))} · ${esc(b.jarLabel)} · ${esc(b.mode)} · лучше съесть до ${esc(ruDate(best))}</div>
@@ -320,41 +361,59 @@ function renderBatchJournal() {
       </div>
       <div class="bottle-actions">
         <span class="jar-counter">
-          <button type="button" class="btn-icon" data-act="jar-minus" data-id="${b.id}" aria-label="Взяли банку: минус одна"${b.left <= 0 ? " disabled" : ""}>−</button>
-          <span>${b.left} из ${b.jars}</span>
-          <button type="button" class="btn-icon" data-act="jar-plus" data-id="${b.id}" aria-label="Вернуть банку: плюс одна"${b.left >= b.jars ? " disabled" : ""}>+</button>
+          <button type="button" class="btn-icon" data-act="jar-minus" data-id="${esc(b.id)}" aria-label="Взяли банку: минус одна"${b.left <= 0 ? " disabled" : ""}>−</button>
+          <span>${esc(b.left)} из ${esc(b.jars)}</span>
+          <button type="button" class="btn-icon" data-act="jar-plus" data-id="${esc(b.id)}" aria-label="Вернуть банку: плюс одна"${b.left >= b.jars ? " disabled" : ""}>+</button>
         </span>
-        <button type="button" class="btn btn-secondary btn-small" data-act="edit-batch" data-id="${b.id}">Изменить</button>
-        <button type="button" class="btn-icon" data-act="del-batch" data-id="${b.id}" aria-label="Удалить запись" title="Удалить запись">✕</button>
+        <button type="button" class="btn btn-secondary btn-small" data-act="edit-batch" data-id="${esc(b.id)}">Изменить</button>
+        <button type="button" class="btn-icon" data-act="del-batch" data-id="${esc(b.id)}" aria-label="Удалить запись" title="Удалить запись">✕</button>
       </div>
     </li>`;
   }).join("")}</ul>`;
 }
 
+// Журнал хранит снимок записи. Позднейшее изменение режима или модели
+// в общих настройках не должно менять уже занесённые партии.
+function batchSource(maker) {
+  if (maker) return {
+    model: cannerModel(maker),
+    productId: null,
+    label: maker.product,
+    jarLabel: maker.jar,
+    mode: `${formatAmount(maker.temp)} °C, ${maker.minutes} мин (производитель)`
+  };
+  const mode = validatedMode();
+  if (!mode) return null;
+  return {
+    model: canningSettings().model,
+    productId: mode.product.id,
+    label: mode.product.label,
+    jarLabel: mode.jar.label,
+    mode: `${mode.minutes} мин при ${mode.psi} psi`
+  };
+}
+
 function openBatchLog(batch, maker) {
+  const source = batch || batchSource(maker);
+  if (!source) return;
   const form = el("batchLogForm");
   form.reset();
   form.dataset.id = batch ? batch.id : "";
   form.dataset.maker = maker ? maker.id : "";
+  form.dataset.source = batch ? "" : JSON.stringify(source);
   el("batchModalTitle").textContent = batch ? "Изменить запись" : "Записать партию";
+  el("batchModeLine").textContent = `${source.label} · ${source.jarLabel} · ${source.mode}` +
+    (batch ? "" : ` · ${cannerModelLabel(source)}`);
+  el("batchModelField").classList.toggle("hidden", !batch);
+  el("blModel").value = cannerModel(source);
+  el("blDate").value = batch ? batch.date : todayIso();
   if (batch) {
-    el("batchModeLine").textContent = `${batch.label} · ${batch.jarLabel} · ${batch.mode}`;
-    el("blDate").value = batch.date;
     el("blJars").value = batch.jars;
     el("blLeft").value = batch.left;
     el("blNotes").value = batch.notes || "";
-  } else if (maker) {
-    el("batchModeLine").textContent = `${maker.product} · ${maker.jar} · ${formatAmount(maker.temp)} °C, ${maker.minutes} мин (по данным производителя)`;
-    el("blDate").value = todayIso();
-  } else {
-    const mode = currentCanningMode();
-    if (!mode.ok) return;
-    const jar = CANNING_JARS.find(j => j.id === canningSettings().jarId);
-    el("batchModeLine").textContent = `${mode.product.label} · ${jar.label} · ${mode.minutes} мин при ${mode.psi} psi`;
-    el("blDate").value = todayIso();
-    const batchCalc = canningSettings().rawKg ? currentBatch(mode) : null;
+  } else if (!maker && canningSettings().rawKg) {
+    const batchCalc = currentBatch(validatedMode());
     el("blJars").value = batchCalc && !batchCalc.error ? batchCalc.jars : "";
-    el("blLeft").value = "";
   }
   openModal(el("batchModal"));
 }
@@ -362,46 +421,29 @@ function openBatchLog(batch, maker) {
 function saveBatchLog(e) {
   e.preventDefault();
   const form = el("batchLogForm");
-  const jars = Math.round(parseAmount(el("blJars").value));
-  if (!(jars > 0)) return;
+  if (!addMonths(el("blDate").value, 12)) return journalError(el("blDate"), "Проверьте дату партии.");
+  if (!checkJournalNumber(el("blJars"), { positive: true, integer: true })) return;
+  const jars = parseAmount(el("blJars").value);
+  if (!checkJournalNumber(el("blLeft"), { integer: true, max: jars })) return;
   const leftRaw = el("blLeft").value.trim();
-  const left = leftRaw === "" ? jars : Math.min(jars, Math.max(0, Math.round(parseAmount(leftRaw) || 0)));
+  const left = leftRaw === "" ? jars : parseAmount(leftRaw);
   const data = loadSection("canning");
   const existing = data.batches.find(b => b.id === form.dataset.id);
   const maker = canningSettings().makerModes.find(m => m.id === form.dataset.maker);
-  if (existing) {
-    Object.assign(existing, { date: el("blDate").value, jars, left, notes: el("blNotes").value.trim(), updatedAt: new Date().toISOString() });
-  } else if (maker) {
-    data.batches.push({
-      id: newId("cb"),
-      date: el("blDate").value,
-      productId: null,
-      label: maker.product,
-      jarLabel: maker.jar,
-      mode: `${formatAmount(maker.temp)} °C, ${maker.minutes} мин (производитель)`,
-      jars,
-      left,
-      notes: el("blNotes").value.trim(),
-      updatedAt: new Date().toISOString()
-    });
-  } else {
-    const mode = currentCanningMode();
-    if (!mode.ok) return;
-    const jar = CANNING_JARS.find(j => j.id === canningSettings().jarId);
-    data.batches.push({
-      id: newId("cb"),
-      date: el("blDate").value,
-      productId: mode.product.id,
-      label: mode.product.label,
-      jarLabel: jar.label,
-      mode: `${mode.minutes} мин при ${mode.psi} psi`,
-      jars,
-      left,
-      notes: el("blNotes").value.trim(),
-      updatedAt: new Date().toISOString()
-    });
+  if ((form.dataset.id && !existing) || (form.dataset.maker && !maker)) {
+    return alert("Запись удалена. Закройте форму и проверьте журнал.");
   }
-  saveSection("canning", data);
+  const fields = { date: el("blDate").value, jars, left, notes: el("blNotes").value.trim(), updatedAt: new Date().toISOString() };
+  if (existing) {
+    Object.assign(existing, fields, { model: el("blModel").value.trim() });
+  } else {
+    const source = batchSource(maker);
+    if (!source || JSON.stringify(source) !== form.dataset.source) {
+      return alert("Модель или режим изменились. Закройте форму и проверьте запись.");
+    }
+    data.batches.push({ id: newId("cb"), ...source, ...fields });
+  }
+  if (!saveSection("canning", data)) return;
   closeModal(el("batchModal"), true);
   renderBatchJournal();
 }
@@ -429,12 +471,16 @@ function onCanningChange(e) {
 function onCanningInput(e) {
   const name = e.target.name;
   if (e.target.closest("#cannerForm") && name === "model") {
-    saveCanningSettings({ model: e.target.value.trim() });
-    const h = el("makerSection").querySelector("h3");
-    h.textContent = "Режимы из инструкции автоклава" + (e.target.value.trim() ? ` «${e.target.value.trim()}»` : "");
+    const model = e.target.value.trim();
+    if (!saveCanningSettings({ model })) return;
+    const f = el("makerForm");
+    if (!f.dataset.editId && !f.dataset.customModel) f.elements.modeModel.value = model;
     return;
   }
-  if (e.target.closest("#makerForm")) return;
+  if (e.target.closest("#makerForm")) {
+    if (name === "modeModel") e.target.form.dataset.customModel = "1";
+    return;
+  }
   if (!["elevation", "rawKg", "perJar", "capacity"].includes(name)) return;
   saveCanningSettings({ [name]: e.target.value });
   if (name === "elevation") updateCanningResult();
@@ -450,22 +496,26 @@ function onCanningClick(e) {
   if (btn.dataset.act === "del-maker") {
     const modes = canningSettings().makerModes;
     const m = modes.find(x => x.id === btn.dataset.id);
-    if (!m || !confirm(`Удалить режим «${m.product}, ${m.jar}»?`)) return;
-    addTombstone(m.id);
-    saveCanningSettings({ makerModes: modes.filter(x => x.id !== m.id) });
+    if (!m || !confirm(`Удалить режим «${m.product}, ${m.jar}»? ${cannerModelLabel(m)}.`)) return;
+    if (!saveCanningSettings({ makerModes: modes.filter(x => x.id !== m.id) })) return;
+    const form = el("makerForm");
+    if (form.dataset.editId === m.id) resetMakerForm(form);
     return renderMakerModes();
   }
+  if (btn.dataset.act === "cancel-maker") return resetMakerForm(el("makerForm"));
   if (btn.dataset.act === "edit-maker") {
     const m = canningSettings().makerModes.find(x => x.id === btn.dataset.id);
     const f = el("makerForm");
     if (!m) return;
+    f.elements.modeModel.value = cannerModel(m);
     ["product", "jar", "note", "video"].forEach(n => { f.querySelector(`[name="${n}"]`).value = m[n] || ""; });
     f.querySelector('[name="temp"]').value = formatAmount(m.temp, false);
     f.querySelector('[name="minutes"]').value = m.minutes;
     f.dataset.editId = m.id;
     f.querySelector('[type="submit"]').textContent = "Сохранить режим";
+    f.querySelector('[data-act="cancel-maker"]').classList.remove("hidden");
     f.scrollIntoView({ block: "nearest" });
-    f.querySelector('[name="product"]').focus();
+    f.elements.modeModel.focus();
     return;
   }
   if (btn.dataset.act === "log-maker") {
@@ -479,19 +529,18 @@ function onCanningClick(e) {
     case "jar-minus":
     case "jar-plus":
       if (!b) return;
-      b.left = Math.min(b.jars, Math.max(0, b.left + (btn.dataset.act === "jar-plus" ? 1 : -1)));
+      b.left = Math.min(b.jars, Math.max(0, Number(b.left) + (btn.dataset.act === "jar-plus" ? 1 : -1)));
       b.updatedAt = new Date().toISOString();
       break;
     case "del-batch":
       if (!b || !confirm(`Удалить запись о партии «${b.label}» от ${ruDate(b.date)}?`)) return;
       data.batches = data.batches.filter(x => x.id !== b.id);
-      addTombstone(b.id);
       break;
     default: return;
   }
-  saveSection("canning", data);
+  if (!saveSection("canning", data)) return;
   renderBatchJournal();
   // После перерисовки возвращаем фокус на ту же кнопку.
-  const again = el("batchJournal").querySelector(`[data-act="${btn.dataset.act}"][data-id="${btn.dataset.id}"]`);
+  const again = el("batchJournal").querySelector(`[data-act="${btn.dataset.act}"][data-id="${CSS.escape(btn.dataset.id)}"]`);
   if (again && !again.disabled) again.focus();
 }

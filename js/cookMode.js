@@ -1,44 +1,77 @@
-// Режим готовки: рецепт на весь экран, один шаг за раз, крупный текст.
+// Три представления одной готовки. Вкладка меняет только способ просмотра.
 // Экран не гаснет (Screen Wake Lock API), шаги листаются свайпом, кнопками,
 // стрелками и голосом (js/voice.js). Отметки ингредиентов и шагов и текущий шаг запоминаются для
 // каждого рецепта на этом устройстве — уйти и вернуться можно без потерь.
 
 const COOK_KEY = "recipes.cook";
-let cook = null;        // { recipe, tab, step }
+let cook = null;
 let wakeLock = null;
 let cookOpener = null;
 
-function cookStates() {
-  try { return JSON.parse(localStorage.getItem(COOK_KEY) || "{}"); } catch { return {}; }
+// Старые отметки без профиля остаются доступны. Новые сеансы разделены по участникам.
+function cookOwner() {
+  return cook ? cook.owner : currentMemberId();
 }
 
-// Отметки ингредиентов храним по названию продукта, а не по номеру строки:
-// после правки рецепта (перестановки, удаления) они не съезжают.
+function cookStorageKey() {
+  const owner = cookOwner();
+  return owner ? COOK_KEY + "." + owner : COOK_KEY;
+}
+
+function cookStates() {
+  try {
+    const data = JSON.parse(localStorage.getItem(cookStorageKey()) || "{}");
+    return data && typeof data === "object" && !Array.isArray(data) ? data : {};
+  } catch { return {}; }
+}
+
 function cookState(recipeId) {
   const s = cookStates()[recipeId] || {};
-  return { ings: (s.ings || []).filter(x => typeof x === "string"), steps: s.steps || [], step: s.step || 0, finished: Boolean(s.finished) };
+  const isStep = n => Number.isSafeInteger(n) && n >= 0;
+  return {
+    ings: Array.isArray(s.ings) ? s.ings.filter(x => typeof x === "string") : [],
+    steps: Array.isArray(s.steps) ? s.steps.filter(isStep) : [],
+    step: isStep(s.step) ? s.step : 0,
+    finished: Boolean(s.finished),
+    revision: s.revision,
+    session: validCookSession(s.session) ? s.session : null
+  };
 }
 
-function saveCookState(recipeId, state) {
+function saveCookState(recipeId, state, extra = {}) {
   const all = cookStates();
+  if (cook && all[recipeId]?.revision !== cook.state.revision) {
+    if (!cook.stale) alert("Готовку уже изменили в другой вкладке. Закройте этот экран и откройте рецепт заново.");
+    cook.stale = true;
+    return false;
+  }
+  state.revision = newId("change");
   all[recipeId] = { ...state, updated: Date.now() };
-  try { localStorage.setItem(COOK_KEY, JSON.stringify(all)); } catch {}
+  try {
+    writeStorageBatch({ [cookStorageKey()]: JSON.stringify(all), ...extra });
+    return true;
+  } catch {
+    alert("Не удалось сохранить готовку. Освободите место в браузере и попробуйте ещё раз.");
+    return false;
+  }
 }
 
-function resetCookState(recipeId) {
-  const all = cookStates();
-  delete all[recipeId];
-  try { localStorage.setItem(COOK_KEY, JSON.stringify(all)); } catch {}
+// Изменяем экран только после успешной записи.
+function commitCook(state) {
+  if (!saveCookState(cook.recipe.id, state)) return false;
+  cook.state = state;
+  cook.step = state.step;
+  cook.recipe.ingredients = state.session.ingredients;
+  return true;
 }
 
-// Состояния удалённых рецептов не копим.
 function pruneCookStates() {
   const all = cookStates();
   let changed = false;
   Object.keys(all).forEach(id => {
     if (!recipes.some(r => r.id === id)) { delete all[id]; changed = true; }
   });
-  if (changed) try { localStorage.setItem(COOK_KEY, JSON.stringify(all)); } catch {}
+  if (changed) try { localStorage.setItem(cookStorageKey(), JSON.stringify(all)); } catch {}
 }
 
 function initCookMode() {
@@ -52,12 +85,18 @@ function initCookMode() {
       <span class="cook-wake" id="cookWake"></span>
     </div>
     <button type="button" class="btn-icon cook-voice-btn hidden" id="cookVoiceBtn" data-cook="voice" aria-pressed="false" aria-label="Включить голосовое управление">🎙</button>
-    <button type="button" class="btn btn-secondary btn-small" data-cook="reset">Снять отметки</button>
+    <button type="button" class="btn btn-secondary cook-size" data-cook="size" aria-pressed="false" aria-label="Крупный текст">А+</button>
+    <div id="cookWatch" class="cook-watch">
+      <div><span>Всего</span> <b id="cookTotal">00:00</b></div>
+      <div id="cookStepWatch"><span id="cookStepLabel">Шаг</span> <b id="cookElapsed">00:00</b></div>
+      <button type="button" class="btn btn-secondary" data-cook="pause">Пауза</button>
+    </div>
   </header>
   <div class="cook-voice hidden" id="cookVoice" aria-live="polite"></div>
-  <div class="cook-tabs">
-    <button type="button" data-cook="tab" data-tab="steps" aria-controls="cookBody">Шаги</button>
-    <button type="button" data-cook="tab" data-tab="ings" aria-controls="cookBody">Ингредиенты</button>
+  <div class="cook-tabs" role="group" aria-label="Вид рецепта">
+    <button type="button" data-cook="tab" data-tab="steps" aria-controls="cookBody">По шагам</button>
+    <button type="button" data-cook="tab" data-tab="list" aria-controls="cookBody">Весь рецепт</button>
+    <button type="button" data-cook="tab" data-tab="ings" aria-controls="cookBody">На столе</button>
   </div>
   <main class="cook-body" id="cookBody"></main>
   <footer class="cook-nav" id="cookNav">
@@ -67,11 +106,20 @@ function initCookMode() {
   </footer>
 </div>`);
   const root = el("cookMode");
+  // Высота меняется при переносе кнопок и переходе к оценке результата.
+  const syncNavHeight = () => document.body.style.setProperty("--cook-nav-h", el("cookNav").offsetHeight + "px");
+  if ("ResizeObserver" in window) new ResizeObserver(syncNavHeight).observe(el("cookNav"));
+  else window.addEventListener("resize", syncNavHeight);
   root.addEventListener("click", onCookClick);
   root.addEventListener("change", onCookChange);
+  root.addEventListener("toggle", e => {
+    if (cook && e.target.matches(".cook-plan-products") && e.target.isConnected) cook.showProducts = e.target.open;
+  }, true);
+  initCookJournal();
   document.addEventListener("keydown", e => {
-    if (!cook) return;
+    if (!cook || e.defaultPrevented || el("cookIngredientEditor")?.open) return;
     if (e.key === "Escape") { e.preventDefault(); closeCookMode(); }
+    else if (cook.review) return;
     else if (e.key === "ArrowRight" && cook.tab === "steps" && !isTyping(e) && !onLastStep()) cookGo(1);
     else if (e.key === "ArrowLeft" && cook.tab === "steps" && !isTyping(e)) cookGo(-1);
   });
@@ -80,7 +128,7 @@ function initCookMode() {
   let startY = null;
   el("cookBody").addEventListener("pointerdown", e => { startX = e.clientX; startY = e.clientY; });
   el("cookBody").addEventListener("pointerup", e => {
-    if (startX === null || !cook || cook.tab !== "steps") return;
+    if (startX === null || !cook || cook.review || cook.tab !== "steps") return;
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
     startX = null;
@@ -105,14 +153,43 @@ function isTyping(e) {
   return /input|textarea|select/i.test(e.target.tagName);
 }
 
-function openCookMode(recipe) {
-  let state = cookState(recipe.id);
-  if (state.finished) {
-    resetCookState(recipe.id);
-    state = cookState(recipe.id);
+function openCookMode(recipe, previousResult = null, repeat = null) {
+  if (cook) return;
+  const state = cookState(recipe.id);
+  if (repeat && !state.finished && (state.session || state.steps.length || state.ings.length)) {
+    alert("Сначала завершите начатую готовку. Её можно продолжить из карточки рецепта.");
+    return;
   }
-  cook = { recipe, tab: (recipe.steps || []).length ? "steps" : "ings", step: Math.min(state.step, Math.max(0, (recipe.steps || []).length - 1)) };
+  if (!previousResult && state.finished) {
+    Object.assign(state, { step: 0, finished: false, steps: [], ings: [], session: null });
+  }
+  if (!previousResult) {
+    if (!state.session) state.session = startCookSession(recipe);
+    const run = state.session;
+    if (repeat) {
+      run.ingredients = structuredClone(repeat.ingredients);
+    }
+    if (run.autoResume && !run.reviewAt) {
+      run.since = Date.now();
+      delete run.autoResume;
+    }
+    state.step = Math.min(state.step, run.spent.length - 1);
+    if (!saveCookState(recipe.id, state)) return;
+  }
+  const run = state.session;
+  const steps = previousResult ? [] : run.steps.map((step, i) => ({
+    ...step, image: step.text === recipe.steps?.[i]?.text ? recipe.steps[i].image : ""
+  }));
+  const view = ["list", "ings"].includes(run?.view) ? run.view : "steps";
+  cook = {
+    owner: currentMemberId(), state, step: state.step, tab: steps.length ? view : "ings",
+    recipe: { ...recipe, steps, ingredients: previousResult?.ingredients || run.ingredients },
+    review: previousResult || (run.reviewAt ? cookResult(state) : null),
+    editingResult: Boolean(previousResult),
+    lastNote: (repeat || cookLog(recipe.id)[0])?.note
+  };
   cookOpener = document.activeElement;
+  setCookSize(readJson(cookSizeKey(), false) === true);
   el("cookTitle").textContent = recipe.title;
   el("cookMode").classList.remove("hidden");
   document.body.classList.add("cook-open");
@@ -123,11 +200,28 @@ function openCookMode(recipe) {
   requestWakeLock();
   if (typeof overlayOpened === "function") overlayOpened();
   renderCook();
-  setTimeout(() => el("cookMode").querySelector(".cook-close").focus(), 0);
+  cook.tick = setInterval(updateCookWatch, 500);
+  setTimeout(() => { if (cook && !cook.review) el("cookMode").querySelector(".cook-close").focus(); }, 0);
 }
 
 function closeCookMode() {
   if (!cook) return;
+  if (el("cookIngredientEditor")?.open) {
+    el("cookIngredientEditor").dispatchEvent(new Event("cancel", { cancelable: true }));
+    return;
+  }
+  const saved = Boolean(cook.review && !cook.stale);
+  if (cook.stale) {
+    if (!confirm("Закрыть без сохранения изменений из этой вкладки? В другой вкладке уже есть более свежая запись.")) return;
+  } else if (cook.review) {
+    if (!saveCookResult()) return;
+  } else {
+    const state = settleCookTime();
+    state.session.autoResume = cook.state.session.since != null;
+    state.session.view = cook.tab;
+    if (!commitCook(state)) return;
+  }
+  clearInterval(cook.tick);
   el("cookMode").classList.add("hidden");
   document.body.classList.remove("cook-open");
   [...document.body.children].forEach(n => { n.inert = false; });
@@ -136,158 +230,345 @@ function closeCookMode() {
   cook = null;
   if (typeof overlayClosed === "function") overlayClosed();
   if (typeof renderRecipesView === "function" && activeView === "recipes") renderRecipesView();
-  if (cookOpener && document.contains(cookOpener)) cookOpener.focus();
+  const target = saved ? el("cookHistory").querySelector("summary") : cookOpener;
+  if (target && document.contains(target)) {
+    target.focus({ preventScroll: true });
+    if (saved) el("cookHistory").scrollIntoView({ block: "center" });
+  }
+  if (saved) announce("Результат сохранён в дневнике готовки.");
 }
 
 async function requestWakeLock() {
   const label = el("cookWake");
   if (!("wakeLock" in navigator)) {
-    label.textContent = "Этот браузер не держит экран включённым — он может погаснуть";
+    label.textContent = "Экран может погаснуть";
     return;
   }
+  if (wakeLock && !wakeLock.released) return;
+  const session = cook;
   try {
     const lock = await navigator.wakeLock.request("screen");
     // Режим могли закрыть, пока ждали разрешения, — тогда сразу отпускаем.
-    if (!cook) { lock.release().catch(() => {}); return; }
+    if (!cook || session !== cook || (wakeLock && !wakeLock.released)) { lock.release().catch(() => {}); return; }
     wakeLock = lock;
     label.textContent = "☀ экран не погаснет";
-    wakeLock.addEventListener("release", () => { if (cook) label.textContent = ""; });
+    lock.addEventListener("release", () => {
+      if (lock !== wakeLock) return;
+      wakeLock = null;
+      if (cook) label.textContent = "Экран может погаснуть";
+    });
   } catch {
-    label.textContent = "";
+    if (session === cook && !wakeLock) label.textContent = "Экран может погаснуть";
   }
 }
 
 function releaseWakeLock() {
   if (wakeLock) wakeLock.release().catch(() => {});
   wakeLock = null;
+  el("cookWake").textContent = "";
 }
 
 function ingredientLabel(ing) {
   if (ing.unit === "по вкусу") return "по вкусу";
-  return `${formatAmount(Number(ing.amount) || 0)} ${ing.unit}`;
+  if (ing.sourceAmount) return [ing.sourceAmount, ing.unit].filter(Boolean).join(" ");
+  if (!(Number(ing.amount) > 0) || !ing.unit) return "не указано";
+  return `${formatAmount(Number(ing.amount))} ${ing.unit}`;
+}
+
+// Сахар для теста и для начинки нужно уметь отметить отдельно.
+// Сохраняем старые ключи для одиночных продуктов и первой строки дублей.
+function cookIngredientKeys(ingredients) {
+  const seen = new Map();
+  return ingredients.map(({ product }) => {
+    const index = seen.get(product) || 0;
+    seen.set(product, index + 1);
+    return index ? JSON.stringify([product, index]) : product;
+  });
+}
+
+function cookSizeKey() {
+  return "recipes.cookLarge." + (cookOwner() || "guest");
+}
+
+function setCookSize(large) {
+  const root = el("cookMode");
+  root.classList.toggle("cook-large", large);
+  const button = root.querySelector(".cook-size");
+  button.textContent = large ? "А−" : "А+";
+  button.title = large ? "Обычный размер текста" : "Увеличить текст";
+  button.setAttribute("aria-pressed", String(large));
+}
+
+// Распознаём упоминания один раз, включая повторные применения одного продукта.
+function cookProducts(steps, ingredients) {
+  const keys = cookIngredientKeys(ingredients);
+  const uses = steps.map(s => stepIngredientIndices(s, ingredients));
+  const now = uses[cook.step] || [];
+  const table = cook.tab === "ings";
+  const { state } = cook;
+  const row = i => {
+    const ing = ingredients[i];
+    const checked = table ? state.ings.includes(keys[i]) : state.session.used[cook.step]?.includes(i);
+    const needed = table && now.includes(i);
+    const shown = table ? ing : ingredientAt(ing, steps[cook.step]);
+    const repeated = !table && shown === ing && uses.some((list, j) => j !== cook.step && list.includes(i));
+    const total = repeated && ing.unit !== "по вкусу" ? "<small>на весь рецепт</small>" : "";
+    return `<li${needed ? ' class="cook-needed"' : ""}>
+      <label class="cook-check${checked ? " checked" : ""}">
+        <input type="checkbox" data-ing="${esc(keys[i])}" data-row="${i}"${checked ? " checked" : ""}>
+        <span class="cook-ing-name">${esc(ing.product)}${needed ? '<small>Сейчас</small>' : ""}</span>
+        <span class="cook-ing-amount">${esc(ingredientLabel(shown))}${total}</span>
+      </label>
+      <button type="button" class="cook-edit" data-cook="edit" data-index="${i}" aria-label="Изменить ${esc(ing.product)}" title="Изменить продукт или количество">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 16 16.5 3.5a2.83 2.83 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg>
+      </button></li>`;
+  };
+  const list = table ? [...now, ...ingredients.map((_, i) => i).filter(i => !now.includes(i))] : now;
+  const rows = `<ul class="cook-ings">${list.map(row).join("")}</ul>`;
+  const add = '<button type="button" class="cook-link" data-cook="add">+ Добавить продукт</button>';
+  if (table) {
+    return `<section class="cook-prep">
+      <h3>Продукты под рукой</h3>
+      <p class="hint">Отметьте, что подготовили.${steps.length ? " Галочки на шагах отдельные." : ""}</p>
+      ${rows}${add}
+      <p class="hint">Нажмите на карандаш, чтобы изменить продукт или количество.</p>
+      ${cookChangePanel(state.session)}
+      <div class="cook-tools">
+        <button type="button" class="btn btn-secondary" data-cook="reset">Снять отметки</button>
+        ${steps.length ? "" : '<button type="button" class="btn btn-primary" data-cook="finish">Завершить</button>'}
+      </div>
+    </section>`;
+  }
+  if (cook.tab === "list") {
+    return `<details class="cook-plan-products" ${cook.showProducts ? "open" : ""}>
+      <summary>Продукты шага${now.length ? ` (${now.length})` : ""}</summary>${rows}${add}</details>`;
+  }
+  return `${now.length ? `<div class="cook-needs"><div class="cook-needs-title">На этом шаге</div>${rows}</div>` : ""}${add}`;
+}
+
+function cookTimerButton(step) {
+  const minutes = stepMinutes(step);
+  if (!minutes) return "";
+  return `<button type="button" class="btn btn-secondary cook-timer" data-cook="timer" data-minutes="${minutes}">Таймер на ${formatAmount(minutes)} мин</button>`;
+}
+
+function cookTimerId() {
+  return cook.state.session.id + ":" + cook.step;
+}
+
+// Один таймер для кнопки конкретного шага. Голосовые таймеры с произвольным
+// временем остаются независимыми, как и таймеры для других шагов.
+function updateCookTimerButton() {
+  if (!cook || cook.review) return;
+  const button = el("cookBody").querySelector('[data-cook="timer"]');
+  if (!button) return;
+  const timer = timers.find(t => t.cookStep === cookTimerId());
+  button.textContent = timer ? (timer.done ? "Выключить сигнал" : timer.pausedLeft != null ? "Продолжить таймер" : "Показать таймер")
+    : `Таймер на ${formatAmount(Number(button.dataset.minutes))} мин`;
+}
+
+function useCookTimer() {
+  const key = cookTimerId();
+  const existing = timers.find(t => t.cookStep === key);
+  if (!existing) {
+    const minutes = stepMinutes(cook.recipe.steps[cook.step]);
+    return startTimer(`${cook.recipe.title}, шаг ${cook.step + 1}`, minutes, key);
+  }
+  const action = existing.done ? "close" : existing.pausedLeft != null ? "resume" : "pause";
+  const button = el("timerBar").querySelector(`[data-id="${existing.id}"][data-timer="${action}"]`);
+  if (action !== "pause") button?.click();
+  else {
+    button?.focus();
+    button?.scrollIntoView({ block: "nearest" });
+    announce(`До сигнала ${clock(timerLeft(existing))}`);
+  }
+}
+
+function cookPlanCount() {
+  const count = cook.recipe.steps.filter((_, i) => cook.state.steps.includes(i)).length;
+  return `Выполнено ${count} из ${cook.recipe.steps.length}`;
+}
+
+function cookPlan(steps, products) {
+  return `<div class="cook-plan-head">
+      <h3>План готовки</h3><span id="cookCount" role="status">${cookPlanCount()}</span>
+    </div>
+    <ol class="cook-plan">${steps.map((step, i) => {
+      const current = i === cook.step;
+      const done = cook.state.steps.includes(i);
+      const line = stepMetaLine(step);
+      return `<li data-plan-step="${i}" ${current ? 'aria-current="step" tabindex="-1"' : ""}>
+        <div class="cook-plan-top">
+          <label><input type="checkbox" aria-label="Шаг ${i + 1} выполнен" data-plan-done="${i}" ${done ? "checked" : ""}>Шаг ${i + 1}</label>
+          ${current ? '<strong>Сейчас</strong>' :
+            `<button type="button" data-cook="jump" data-index="${i}" class="cook-link">Перейти к шагу ${i + 1}</button>`}
+        </div>
+        <p>${esc(step.text)}</p>
+        ${line ? `<p class="cook-meta">${esc(line)}</p>` : ""}
+        ${current ? `<div class="cook-plan-actions">${cookTimerButton(step)}${products}</div>` : ""}
+      </li>`;
+    }).join("")}</ol>`;
+}
+
+function cookInstruction(steps, products) {
+  const { step: index, state, tab, lastNote } = cook;
+  const step = steps[index];
+  const table = tab === "ings";
+  const done = state.steps.includes(index);
+  const icon = stepIcon(step);
+  const line = stepMetaLine(step);
+  const image = step.image ? `<img class="cook-image" src="${esc(step.image)}" alt="">` : "";
+  const heading = `Шаг ${index + 1} из ${steps.length}${step.parallel && index > 0 ? ` · одновременно с шагом ${index}` : ""}`;
+  const instruction = `<article class="cook-step${done ? " cook-step-done" : ""}">
+    <div class="cook-step-top">
+      ${icon ? `<span class="cook-icon" aria-hidden="true">${icon}</span>` : ""}
+      <div><div class="cook-step-num">${heading}</div>
+        ${step.kind ? `<span class="step-kind step-kind-${esc(step.kind)}">${esc(labelOf(STEP_KINDS, step.kind))}</span>` : ""}
+      </div>
+    </div>
+    <p class="cook-text">${esc(step.text)}</p>
+    ${index === 0 && lastNote ? `<details class="cook-reminder"><summary>Заметка с прошлой готовки</summary><p class="cook-memo">${esc(lastNote)}</p></details>` : ""}
+    ${line ? `<p class="cook-meta">${esc(line)}</p>` : ""}
+    ${table ? "" : products}
+    <div class="cook-actions">
+      ${cookTimerButton(step)}
+      ${table ? "" : `<label class="checkbox-label cook-done"><input type="checkbox" data-stepdone${done ? " checked" : ""}> Шаг выполнен</label>`}
+    </div>
+    ${image}
+    ${!table && steps[index + 1] ? `<details class="cook-look"><summary>Посмотреть следующий шаг</summary><p>${esc(steps[index + 1].text)}</p></details>` : ""}
+  </article>`;
+  return table ? `<div class="cook-table">${instruction}${products}</div>` : instruction;
+}
+
+function showCurrentPlanStep() {
+  const body = el("cookBody");
+  const current = body.querySelector('[data-plan-step][aria-current]');
+  if (!current) return;
+  const offset = current.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  body.scrollTop = cook.step ? body.scrollTop + offset - 8 : 0;
 }
 
 function renderCook() {
   if (!cook) return;
-  const { recipe } = cook;
-  const state = cookState(recipe.id);
-  const steps = recipe.steps || [];
-  el("cookMode").querySelectorAll("[data-tab]").forEach(b => {
-    b.classList.toggle("active", b.dataset.tab === cook.tab);
+  const { recipe, tab, state } = cook;
+  const steps = recipe.steps;
+  const review = Boolean(cook.review);
+  const root = el("cookMode");
+  root.classList.toggle("cook-review", review);
+  root.dataset.view = review ? "review" : tab;
+  el("cookWatch").classList.toggle("hidden", review);
+  root.querySelector(".cook-tabs").classList.toggle("hidden", review || !steps.length);
+  el("cookNav").classList.toggle("hidden", review || !steps.length);
+  if (review) return renderCookResult();
+  updateCookWatch();
+  root.querySelectorAll(".cook-tabs [data-tab]").forEach(b => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+    b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
   });
-  const stepsTab = el("cookMode").querySelector('[data-tab="steps"]');
-  stepsTab.disabled = !steps.length;
-  if (!steps.length) cook.tab = "ings";
-  el("cookNav").classList.toggle("hidden", cook.tab !== "steps" || !steps.length);
-  el("cookMode").querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === cook.tab)));
-
-  if (cook.tab === "ings") {
-    el("cookBody").innerHTML = `<ul class="cook-ings">${(recipe.ingredients || []).map((ing, i) => `
-      <li><label class="cook-check${state.ings.includes(ing.product) ? " checked" : ""}">
-        <input type="checkbox" data-ing="${esc(ing.product)}"${state.ings.includes(ing.product) ? " checked" : ""}>
-        <span class="cook-ing-name">${esc(ing.product)}</span>
-        <span class="cook-ing-amount">${esc(ingredientLabel(ing))}</span>
-      </label></li>`).join("")}</ul>
-      <p class="hint">Отмечайте, что уже взяли или добавили — отметки сохранятся.</p>`;
-    return;
-  }
-
-  const step = steps[cook.step];
-  if (!step) return;
-  const done = state.steps.includes(cook.step);
-  const mentioned = ingredientsInStep(step.text, recipe.ingredients);
-  const icon = stepIcon(step);
-  const line = stepMetaLine(step);
-  el("cookBody").innerHTML = `
-    <article class="cook-step${done ? " cook-step-done" : ""}">
-      <div class="cook-step-top">
-        ${icon ? `<span class="cook-icon" aria-hidden="true">${icon}</span>` : ""}
-        <div>
-          <div class="cook-step-num">Шаг ${cook.step + 1} из ${steps.length}${step.parallel && cook.step > 0 ? ` · одновременно с шагом ${cook.step}` : ""}</div>
-          ${step.kind ? `<span class="step-kind step-kind-${step.kind}">${esc(labelOf(STEP_KINDS, step.kind))}</span>` : ""}
-        </div>
-      </div>
-      <p class="cook-text">${esc(step.text)}</p>
-      ${line ? `<p class="cook-meta">${esc(line)}</p>` : ""}
-      ${mentioned.length ? `<div class="cook-needs"><div class="cook-needs-title">Нужно</div><ul class="cook-ings">${mentioned.map(i => {
-        const ing = recipe.ingredients[i];
-        return `<li><label class="cook-check${state.ings.includes(ing.product) ? " checked" : ""}">
-          <input type="checkbox" data-ing="${esc(ing.product)}"${state.ings.includes(ing.product) ? " checked" : ""}>
-          <span class="cook-ing-name">${esc(ing.product)}</span>
-          <span class="cook-ing-amount">${esc(ingredientLabel(ing))}</span>
-        </label></li>`;
-      }).join("")}</ul></div>` : ""}
-      ${step.image ? `<img class="cook-image" src="${esc(step.image)}" alt="">` : ""}
-      <div class="cook-actions">
-        ${stepMinutes(step) ? `<button type="button" class="btn btn-secondary cook-timer" data-cook="timer">⏱ Таймер ${stepMinutes(step)} мин</button>` : ""}
-        <label class="checkbox-label cook-done"><input type="checkbox" data-stepdone${done ? " checked" : ""}> Шаг выполнен</label>
-      </div>
-    </article>`;
-  el("cookProgress").innerHTML = steps.map((_, i) =>
+  const body = el("cookBody");
+  const products = cookProducts(steps, recipe.ingredients);
+  body.innerHTML = !steps.length ? products : tab === "list" ? cookPlan(steps, products) : cookInstruction(steps, products);
+  body.scrollTop = 0;
+  if (!steps.length) return;
+  updateCookTimerButton();
+  const plan = tab === "list";
+  const prev = el("cookNav").querySelector(".cook-prev");
+  prev.disabled = !plan && cook.step === 0;
+  prev.textContent = plan ? `Открыть шаг ${cook.step + 1}` : "← Назад";
+  const next = el("cookNav").querySelector(".cook-next");
+  next.textContent = onLastStep() ? "Завершить" : plan ? `Шаг ${cook.step + 1} готов` : "Готово →";
+  const progress = el("cookProgress");
+  progress.classList.toggle("hidden", plan);
+  progress.innerHTML = plan ? "" : steps.map((_, i) =>
     `<span class="cook-dot${i === cook.step ? " current" : ""}${state.steps.includes(i) ? " done" : ""}"></span>`).join("");
-  el("cookProgress").setAttribute("aria-label", `Шаг ${cook.step + 1} из ${steps.length}`);
-  el("cookNav").querySelector(".cook-prev").disabled = cook.step === 0;
-  el("cookNav").querySelector(".cook-next").textContent = cook.step === steps.length - 1 ? "Завершить ✓" : "Далее →";
+  progress.setAttribute("aria-label", `Шаг ${cook.step + 1} из ${steps.length}`);
+  if (plan) showCurrentPlanStep();
 }
 
-// Переход по шагам; «Далее» отмечает текущий шаг выполненным.
-function cookGo(dir) {
-  const steps = cook.recipe.steps || [];
-  const state = cookState(cook.recipe.id);
-  if (dir > 0 && !state.steps.includes(cook.step)) state.steps.push(cook.step);
-  if (dir > 0 && cook.step === steps.length - 1) {
-    saveCookState(cook.recipe.id, { ...state, step: cook.step, finished: true });
-    closeCookMode();
+// Только явное «Готово» ставит галочку. Стрелки, свайп и голос переключают этап.
+function cookGo(dir, complete = false) {
+  if (!cook || cook.review) return;
+  if (dir > 0 && onLastStep()) {
+    if (complete) startCookReview();
     return;
   }
-  cook.step = Math.min(steps.length - 1, Math.max(0, cook.step + dir));
-  saveCookState(cook.recipe.id, { ...state, step: cook.step });
+  const target = Math.max(0, cook.step + dir);
+  if (!Number.isInteger(target) || target >= cook.recipe.steps.length || target === cook.step) return;
+  const state = settleCookTime();
+  if (complete && !state.steps.includes(cook.step)) state.steps.push(cook.step);
+  state.step = target;
+  if (cook.state.session.since != null) state.session.since = state.session.stoppedAt;
+  if (!commitCook(state)) return;
   renderCook();
-  announce(`Шаг ${cook.step + 1} из ${steps.length}`);
+  announce(`Шаг ${cook.step + 1} из ${cook.recipe.steps.length}`);
 }
 
 function onCookClick(e) {
   const btn = e.target.closest("[data-cook]");
   if (!btn || !cook) return;
   switch (btn.dataset.cook) {
-    case "close": return closeCookMode();
+    case "close":
+    case "save-result": return closeCookMode();
+    case "back-to-cook": return resumeFromReview();
     case "voice": return voice.on ? stopVoice() : startVoice();
-    case "prev": return cookGo(-1);
-    case "next": return cookGo(1);
+    case "size": {
+      const large = btn.getAttribute("aria-pressed") !== "true";
+      setCookSize(large);
+      try { localStorage.setItem(cookSizeKey(), JSON.stringify(large)); } catch {}
+      if (cook.tab === "list") showCurrentPlanStep();
+      return;
+    }
+    case "prev":
+      if (cook.tab === "list") {
+        return el("cookMode").querySelector('[data-tab="steps"]').click();
+      }
+      return cookGo(-1);
+    case "jump":
+      cookGo(Number(btn.dataset.index) - cook.step);
+      el("cookBody").querySelector("[aria-current]")?.focus({ preventScroll: true });
+      return;
+    case "next": return cookGo(1, true);
+    case "finish": return startCookReview();
+    case "pause": return toggleCookWatch();
+    case "edit": return openCookIngredientEditor(Number(btn.dataset.index));
+    case "add": return openCookIngredientEditor(null);
+    case "publish": return publishCookIngredients(btn);
     case "tab":
       cook.tab = btn.dataset.tab;
-      return renderCook();
-    case "timer": {
-      const step = cook.recipe.steps[cook.step];
-      return startTimer(`${cook.recipe.title}, шаг ${cook.step + 1}`, stepMinutes(step));
+      renderCook();
+      el("cookMode").querySelector(".cook-tabs .active").focus({ preventScroll: true });
+      return;
+    case "timer": return useCookTimer();
+    case "reset": {
+      if (!confirm("Снять все галочки? Время и изменения продуктов сохранятся.")) return;
+      const state = structuredClone(cook.state);
+      state.steps = [];
+      state.ings = [];
+      state.session.used = {};
+      if (commitCook(state)) renderCook();
+      return;
     }
-    case "reset":
-      if (!confirm("Снять все отметки ингредиентов и шагов в этом рецепте?")) return;
-      resetCookState(cook.recipe.id);
-      cook.step = 0;
-      return renderCook();
   }
 }
 
-// Галочки переключаем на месте, без перерисовки — фокус не теряется.
 function onCookChange(e) {
-  if (!cook) return;
-  const state = cookState(cook.recipe.id);
+  if (!cook || cook.review) return;
+  const state = structuredClone(cook.state);
+  const toggle = (list, key) => e.target.checked ? [...new Set([...list, key])] : list.filter(x => x !== key);
   if (e.target.dataset.ing !== undefined) {
-    const name = e.target.dataset.ing;
-    state.ings = e.target.checked ? [...new Set([...state.ings, name])] : state.ings.filter(x => x !== name);
-    el("cookMode").querySelectorAll("[data-ing]").forEach(box => {
-      if (box.dataset.ing !== name) return;
-      box.checked = e.target.checked;
-      box.closest(".cook-check").classList.toggle("checked", e.target.checked);
-    });
+    if (cook.tab === "ings") state.ings = toggle(state.ings, e.target.dataset.ing);
+    else state.session.used[cook.step] = toggle(state.session.used[cook.step] || [], Number(e.target.dataset.row));
+    if (!commitCook(state)) { e.target.checked = !e.target.checked; return; }
+    e.target.closest(".cook-check").classList.toggle("checked", e.target.checked);
+  } else if (e.target.hasAttribute("data-plan-done")) {
+    const index = Number(e.target.dataset.planDone);
+    state.steps = toggle(state.steps, index);
+    if (!commitCook(state)) { e.target.checked = !e.target.checked; return; }
+    el("cookCount").textContent = cookPlanCount();
   } else if (e.target.hasAttribute("data-stepdone")) {
-    state.steps = e.target.checked ? [...new Set([...state.steps, cook.step])] : state.steps.filter(x => x !== cook.step);
+    state.steps = toggle(state.steps, cook.step);
+    if (!commitCook(state)) { e.target.checked = !e.target.checked; return; }
     el("cookBody").querySelector(".cook-step").classList.toggle("cook-step-done", e.target.checked);
-    const dot = el("cookProgress").children[cook.step];
-    if (dot) dot.classList.toggle("done", e.target.checked);
-  } else {
-    return;
+    el("cookProgress").children[cook.step]?.classList.toggle("done", e.target.checked);
   }
-  saveCookState(cook.recipe.id, { ...state, step: cook.step });
 }

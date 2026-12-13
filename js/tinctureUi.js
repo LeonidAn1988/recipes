@@ -4,6 +4,7 @@
 
 const TINCTURE_UNITS = ["г", "мл", "шт", "ст.л.", "ч.л.", "по вкусу"];
 const STAGE_LABELS = {
+  invalid: "проверьте даты",
   infusing: "настаивается",
   "strain-due": "пора процедить",
   resting: "отдыхает",
@@ -33,6 +34,25 @@ function ruDate(iso) {
 
 function esc(text) {
   return String(text ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// Общая проверка полей журналов. Сброс после reportValidity позволяет
+// исправить значение или заново открыть форму без прошлой ошибки.
+function journalError(field, message) {
+  field.setCustomValidity(message);
+  field.reportValidity();
+  field.setCustomValidity("");
+  return false;
+}
+
+function checkJournalNumber(field, { positive = false, integer = false, max = Infinity } = {}) {
+  if (!field.required && !field.value.trim()) return true;
+  const n = parseAmount(field.value);
+  if (!Number.isFinite(n) || (integer && !Number.isSafeInteger(n)) || (positive ? n <= 0 : n < 0)) {
+    return journalError(field, `Введите ${integer ? "целое " : ""}число ${positive ? "больше нуля" : "не меньше нуля"}.`);
+  }
+  if (n > max) return journalError(field, `Введите число не больше ${max}.`);
+  return true;
 }
 
 function initTincturesUi() {
@@ -97,7 +117,7 @@ function initTincturesUi() {
   ["tinctureModal", "bottleModal"].forEach(id => {
     const modal = el(id);
     modal.addEventListener("click", e => {
-      if (e.target.hasAttribute("data-close")) closeModal(modal, true);
+      if (e.target.hasAttribute("data-close")) closeModal(modal);
     });
   });
   el("tnAddIngredient").addEventListener("click", () => addTinctureIngredientRow());
@@ -205,10 +225,10 @@ function bottleItem(b, today) {
     stage !== "finished" && stage !== "ready" ? `готова ${ruDate(ready)}` : ""
   ].filter(Boolean).join(" · ");
   const actions = [
-    stage === "strain-due" || stage === "infusing" ? `<button type="button" class="btn btn-secondary btn-small" data-act="strained" data-id="${b.id}">Процежена</button>` : "",
-    stage !== "finished" ? `<button type="button" class="btn btn-secondary btn-small" data-act="finished" data-id="${b.id}">Выпита</button>` : "",
-    `<button type="button" class="btn btn-secondary btn-small" data-act="edit-bottle" data-id="${b.id}">Изменить</button>`,
-    `<button type="button" class="btn-icon" data-act="del-bottle" data-id="${b.id}" aria-label="Удалить запись" title="Удалить запись">✕</button>`
+    stage === "strain-due" || stage === "infusing" ? `<button type="button" class="btn btn-secondary btn-small" data-act="strained" data-id="${esc(b.id)}">Процежена</button>` : "",
+    stage !== "finished" ? `<button type="button" class="btn btn-secondary btn-small" data-act="finished" data-id="${esc(b.id)}">Выпита</button>` : "",
+    `<button type="button" class="btn btn-secondary btn-small" data-act="edit-bottle" data-id="${esc(b.id)}">Изменить</button>`,
+    `<button type="button" class="btn-icon" data-act="del-bottle" data-id="${esc(b.id)}" aria-label="Удалить запись" title="Удалить запись">✕</button>`
   ].join("");
   return `<li class="bottle bottle-${stage}">
     <div class="bottle-main">
@@ -232,15 +252,15 @@ function tinctureRecipeItem(r) {
       ${r.sugar ? `<p>Сахар: ${esc(formatAmount(r.sugar))} г</p>` : ""}
       ${r.steps ? `<p class="tn-steps">${esc(r.steps)}</p>` : ""}
       ${r.notes ? `<p class="hint">${esc(r.notes)}</p>` : ""}
-      ${r.video ? `<div class="tn-video" data-video-for="${r.id}"></div>` : ""}
+      ${r.video ? `<div class="tn-video" data-video-for="${esc(r.id)}"></div>` : ""}
       <div class="chip-row">
-        <button type="button" class="btn btn-primary btn-small" data-act="bottle-from" data-id="${r.id}">Заложить по рецепту</button>
-        <button type="button" class="btn btn-secondary btn-small" data-act="edit-recipe" data-id="${r.id}">Изменить</button>
-        <button type="button" class="btn btn-danger btn-small" data-act="del-recipe" data-id="${r.id}">Удалить</button>
+        <button type="button" class="btn btn-primary btn-small" data-act="bottle-from" data-id="${esc(r.id)}">Заложить по рецепту</button>
+        <button type="button" class="btn btn-secondary btn-small" data-act="edit-recipe" data-id="${esc(r.id)}">Изменить</button>
+        <button type="button" class="btn btn-danger btn-small" data-act="del-recipe" data-id="${esc(r.id)}">Удалить</button>
       </div>
     </div>` : "";
   return `<li class="tn-recipe${open ? " open" : ""}">
-    <button type="button" class="tn-recipe-head" data-act="toggle-recipe" data-id="${r.id}" aria-expanded="${open}">
+    <button type="button" class="tn-recipe-head" data-act="toggle-recipe" data-id="${esc(r.id)}" aria-expanded="${open}">
       <span class="tn-recipe-title">${esc(r.title)}</span>
       <span class="tn-recipe-meta">${esc([base, terms, authorName(r.createdBy) ? "добавил(а): " + authorName(r.createdBy) : ""].filter(Boolean).join(" · "))}</span>
     </button>
@@ -251,7 +271,7 @@ function tinctureRecipeItem(r) {
 // --- Калькуляторы ---
 
 function formValues(form) {
-  return Object.fromEntries([...form.querySelectorAll("input")].map(i => [i.name, parseAmount(i.value) || 0]));
+  return Object.fromEntries([...form.querySelectorAll("input")].map(i => [i.name, i.value.trim() ? parseAmount(i.value) : 0]));
 }
 
 function updateDiluteCalc() {
@@ -300,7 +320,6 @@ function onTincturePageClick(e) {
       const r = data.recipes.find(x => x.id === id);
       if (!r || !confirm(`Удалить рецепт «${r.title}»? Записи в журнале бутылок останутся.`)) return;
       data.recipes = data.recipes.filter(x => x.id !== id);
-      addTombstone(id);
       break;
     }
     case "edit-bottle": return openBottleForm(null, data.bottles.find(x => x.id === id));
@@ -319,12 +338,11 @@ function onTincturePageClick(e) {
       const b = data.bottles.find(x => x.id === id);
       if (!b || !confirm(`Удалить запись «${b.title}» из журнала?`)) return;
       data.bottles = data.bottles.filter(x => x.id !== id);
-      addTombstone(id);
       break;
     }
     default: return;
   }
-  saveSection("tinctures", data);
+  if (!saveSection("tinctures", data)) return;
   renderTincturesView();
 }
 
@@ -388,6 +406,20 @@ function openTinctureForm(recipe) {
 function saveTinctureRecipe(e) {
   e.preventDefault();
   const form = el("tinctureForm");
+  if (!el("tnTitle").value.trim()) return journalError(el("tnTitle"), "Введите название настойки.");
+  if (!checkJournalNumber(el("tnBaseAbv"), { max: 100 }) ||
+      !checkJournalNumber(el("tnBaseVolume")) || !checkJournalNumber(el("tnSugar")) ||
+      !checkJournalNumber(el("tnInfuse"), { integer: true }) ||
+      !checkJournalNumber(el("tnRest"), { integer: true })) return;
+  if (!tinctureSchedule(todayIso(), el("tnInfuse").value.trim(), el("tnRest").value.trim()).ready) {
+    return journalError(el("tnInfuse"), "Проверьте сроки настаивания и отдыха.");
+  }
+  for (const tr of el("tnIngredients").querySelectorAll("tr")) {
+    const name = tr.querySelector(".tn-ing-name");
+    const amount = tr.querySelector(".tn-ing-amount");
+    if (!name.value.trim() && amount.value.trim()) return journalError(name, "Введите название ингредиента.");
+    if (!checkJournalNumber(amount)) return;
+  }
   const num = id => parseAmount(el(id).value) || 0;
   const recipe = {
     id: form.dataset.id || newId("tn"),
@@ -416,7 +448,7 @@ function saveTinctureRecipe(e) {
   const idx = data.recipes.findIndex(r => r.id === recipe.id);
   if (idx >= 0) data.recipes[idx] = recipe;
   else data.recipes.push(recipe);
-  saveSection("tinctures", data);
+  if (!saveSection("tinctures", data)) return;
   openTinctureId = recipe.id;
   closeModal(el("tinctureModal"), true);
   renderTincturesView();
@@ -438,7 +470,7 @@ function openBottleForm(recipe, bottle) {
   const abv = bottle ? src.abv : recipe && recipe.baseAbv;
   el("btVolume").value = vol ? formatAmount(vol, false) : "";
   el("btAbv").value = abv ? formatAmount(abv, false) : "";
-  el("btInfuse").value = bottle ? src.infuseDays : recipe ? recipe.infuseDays || "" : "";
+  el("btInfuse").value = bottle ? src.infuseDays : recipe?.infuseDays ?? "";
   el("btRest").value = bottle ? src.restDays : recipe ? recipe.restDays || "" : "";
   el("btNotes").value = bottle ? src.notes || "" : "";
   updateBottleDates();
@@ -447,16 +479,32 @@ function openBottleForm(recipe, bottle) {
 
 function updateBottleDates() {
   const start = el("btStart").value;
-  if (!start) {
+  if (!start || !el("btInfuse").value.trim()) {
     el("btDates").textContent = "";
-    return;
+    return false;
   }
-  const { strain, ready } = tinctureSchedule(start, parseAmount(el("btInfuse").value) || 0, parseAmount(el("btRest").value) || 0);
-  el("btDates").textContent = `Процедить ${ruDate(strain)}, готова ${ruDate(ready)}.`;
+  const rest = el("btRest").value.trim() ? parseAmount(el("btRest").value) : 0;
+  const { strain, ready } = tinctureSchedule(start, parseAmount(el("btInfuse").value), rest);
+  const id = el("bottleForm").dataset.id;
+  const existing = id && loadSection("tinctures").bottles.find(b => b.id === id);
+  const actual = existing?.strained && existing.strainedOn;
+  const end = actual ? addDays(actual, rest) : ready;
+  if (!ready || !end) {
+    el("btDates").textContent = "Проверьте дату и сроки в целых днях.";
+    return false;
+  }
+  el("btDates").textContent = actual
+    ? `Процежена ${ruDate(actual)}, готова ${ruDate(end)}.`
+    : `Процедить ${ruDate(strain)}, готова ${ruDate(end)}.`;
+  return true;
 }
 
 function saveBottle(e) {
   e.preventDefault();
+  if (!el("btTitle").value.trim()) return journalError(el("btTitle"), "Введите название настойки.");
+  if (!checkJournalNumber(el("btVolume")) || !checkJournalNumber(el("btAbv"), { max: 100 }) ||
+      !checkJournalNumber(el("btInfuse"), { integer: true }) || !checkJournalNumber(el("btRest"), { integer: true })) return;
+  if (!updateBottleDates()) return journalError(el("btInfuse"), "Проверьте дату и сроки настаивания и отдыха.");
   const num = id => parseAmount(el(id).value) || 0;
   const form = el("bottleForm");
   const data = loadSection("tinctures");
@@ -473,7 +521,7 @@ function saveBottle(e) {
   const existing = data.bottles.find(b => b.id === form.dataset.id);
   if (existing) Object.assign(existing, fields);
   else data.bottles.push({ id: newId("bt"), recipeId: form.dataset.recipeId || null, strained: false, finished: false, ...fields });
-  saveSection("tinctures", data);
+  if (!saveSection("tinctures", data)) return;
   closeModal(el("bottleModal"), true);
   renderTincturesView();
 }

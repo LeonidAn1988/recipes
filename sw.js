@@ -1,11 +1,129 @@
-// Service worker только для уведомлений таймеров: через него Android
-// показывает уведомления, а касание уведомления возвращает в приложение.
-// Обработчика fetch нет намеренно — файлы не кэшируются, и обновления сайта
-// приходят как раньше (см. deploy.sh).
+// deploy.sh обновляет эту версию и метки ресурсов в HTML одновременно.
+// При отдельной выкладке версия должна совпадать с ?v= у css/style.css.
+const SHELL_VERSION = "20261213154145";
+const ROOT = new URL(self.registration.scope);
+const INDEX = new URL("index.html", ROOT);
+const MANIFEST = new URL("manifest.webmanifest", ROOT);
+const SHELL_PREFIX = "recipes-shell:" + ROOT.href + ":";
+const SHELL_CACHE = SHELL_PREFIX + SHELL_VERSION;
+const IMAGE_CACHE = "recipes-images:" + ROOT.href;
 
-self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+function localPath(url) {
+  if (url.origin === ROOT.origin && url.pathname.startsWith(ROOT.pathname)) {
+    return url.pathname.slice(ROOT.pathname.length);
+  }
+  return null;
+}
 
+function shellAsset(url) {
+  return /^(?:css|js|icons)\//.test(localPath(url) || "");
+}
+
+function freshResource(url) {
+  return new Request(url, { cache: "reload", mode: "same-origin", redirect: "error" });
+}
+
+async function fetchAsset(url) {
+  const response = await fetch(freshResource(url));
+  const type = response.headers.get("Content-Type") || "";
+  const expected = {
+    css: /^text\/css\b/i,
+    js: /^(?:application|text)\/(?:x-)?(?:java|ecma)script\b/i,
+    icons: /^image\//i
+  };
+  if (!response.ok || !expected[localPath(url).split("/")[0]].test(type)) {
+    throw new Error("Не удалось скачать ресурс " + url.pathname);
+  }
+  return response;
+}
+
+async function installShell() {
+  // INDEX появляется в кэше последним. Уже сохранённый релиз переиспользуем.
+  if (await caches.match(INDEX, { cacheName: SHELL_CACHE })) return;
+
+  const [page, manifest] = await Promise.all([ROOT, MANIFEST].map(url => fetch(freshResource(url))));
+  if (!page.ok || !manifest.ok) throw new Error("Не удалось скачать оболочку книги");
+
+  const html = await page.clone().text();
+  const icons = (await manifest.clone().json()).icons || [];
+  // Сохраняем URL точно как в HTML, включая раздельные версии CSS и JS.
+  const links = html.matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)\s*=\s*(["'])([^"']+)\1/gi);
+  const urls = [...Array.from(links, match => match[2]), ...icons.map(icon => icon.src)]
+    .map(path => new URL(path, ROOT))
+    .filter(shellAsset);
+  const stylesheet = urls.find(url => localPath(url) === "css/style.css");
+  if (stylesheet?.searchParams.get("v") !== SHELL_VERSION) {
+    throw new Error("Версии HTML и service worker не совпадают");
+  }
+  if (!urls.some(url => localPath(url) === "js/app.js")) {
+    throw new Error("В оболочке отсутствует скрипт приложения");
+  }
+
+  const resources = [...new Set(urls.map(url => url.href))].map(url => new URL(url));
+  const responses = await Promise.all(resources.map(fetchAsset));
+  const cache = await caches.open(SHELL_CACHE);
+  try {
+    for (const [index, url] of resources.entries()) {
+      await cache.put(url, responses[index]);
+    }
+    await cache.put(MANIFEST, manifest);
+    await cache.put(INDEX, page);
+  } catch (error) {
+    await caches.delete(SHELL_CACHE);
+    throw error;
+  }
+}
+
+self.addEventListener("install", event => event.waitUntil(installShell()));
+
+self.addEventListener("activate", event => event.waitUntil((async () => {
+  // Новая версия ждёт закрытия старых окон, чтобы HTML и скрипты совпадали.
+  const names = await caches.keys();
+  await Promise.all(names
+    .filter(name => name.startsWith(SHELL_PREFIX) && name !== SHELL_CACHE)
+    .map(name => caches.delete(name)));
+  await self.clients.claim();
+})()));
+
+async function shellResponse(key, request) {
+  return await caches.match(key, { cacheName: SHELL_CACHE }) || fetch(request);
+}
+
+function serveImage(event) {
+  const { request } = event;
+  const network = fetch(request);
+  event.waitUntil(network.then(async response => {
+    if (response.status !== 200 || response.redirected ||
+        !response.headers.get("Content-Type")?.startsWith("image/")) return;
+    const copy = response.clone();
+    const cache = await caches.open(IMAGE_CACHE);
+    await cache.put(request, copy);
+  }).catch(() => {}));
+  event.respondWith(network.catch(async error => {
+    const stored = await caches.match(request, { cacheName: IMAGE_CACHE });
+    if (stored) return stored;
+    throw error;
+  }));
+}
+
+self.addEventListener("fetch", event => {
+  const { request } = event;
+  if (request.method !== "GET" || request.cache === "no-store" ||
+      request.headers.has("Authorization") || request.headers.has("Range")) return;
+
+  const url = new URL(request.url);
+  const path = localPath(url);
+  if (path === null) return;
+  if (request.mode === "navigate" && (path === "" || path === "index.html")) {
+    event.respondWith(shellResponse(INDEX, request));
+  } else if (shellAsset(url) || url.href === MANIFEST.href) {
+    event.respondWith(shellResponse(request, request));
+  } else if (request.destination === "image" && path.startsWith("img/") && !url.search) {
+    serveImage(event);
+  }
+});
+
+// Касание уведомления таймера возвращает в книгу.
 self.addEventListener("notificationclick", e => {
   e.notification.close();
   e.waitUntil((async () => {

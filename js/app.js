@@ -29,11 +29,21 @@ function recipeWord(n) {
   return `${n} ${plural(n, "рецепт", "рецепта", "рецептов")}`;
 }
 
-function readFileAsDataUrl(file, callback) {
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => callback(reader.result);
-  reader.readAsDataURL(file);
+// В названиях продуктов встречается «рис (сырой)» и «гречка (сырая)».
+// При поиске сыра не считаем такие пометки совпадением.
+function productMatchIndex(name, q) {
+  const text = norm(name);
+  return q === "сыр" ? text.search(/сыр(?!(?:ой|ая|ое|ые|ого|ых|ую)(?:$|[^а-я]))/) : text.indexOf(q);
+}
+
+function highlightMatch(node, text, q, start = norm(text).indexOf(q)) {
+  if (!q || start < 0) {
+    node.append(text);
+    return;
+  }
+  const mark = document.createElement("mark");
+  mark.textContent = text.slice(start, start + q.length);
+  node.append(text.slice(0, start), mark, text.slice(start + q.length));
 }
 
 // Строит строку таблицы из списка ячеек { text, cls }.
@@ -61,7 +71,8 @@ const VIEWS = {
 };
 
 function setView(name) {
-  if (!VIEWS[name]) name = "recipes";
+  if (!Object.hasOwn(VIEWS, name)) name = "recipes";
+  const changed = name !== activeView;
   activeView = name;
   // Раздел и открытый рецепт переживают перезагрузку (например, когда из
   // облака пришла свежая книга) — в пределах вкладки браузера.
@@ -73,7 +84,6 @@ function setView(name) {
     const active = btn.dataset.view === name;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-current", active ? "page" : "false");
-    if (active) btn.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   // Нижняя панель вкладок (телефон): «Продукты» живут во вкладке «Ещё».
   document.querySelectorAll("#tabBar [data-tab-view]").forEach(btn => {
@@ -89,10 +99,15 @@ function setView(name) {
   const titleEl = document.getElementById("sectionTitle");
   if (titleEl) titleEl.textContent = titles[name] || "Рецепты";
   render();
+  if (changed) {
+    window.scrollTo(0, 0);
+    if (name === "recipes") document.querySelector(".content").scrollTop = 0;
+  }
 }
 
 function render() {
   renderDatalists();
+  if (activeView !== "menu") updateMenuBadge();
   VIEWS[activeView]();
 }
 
@@ -139,22 +154,23 @@ function handleImportFile(file) {
     );
 
     if (!merge && !confirm(
-      "Заменить книгу целиком?\n\nТекущие рецепты и свои продукты будут удалены без возможности вернуть. " +
-      "Если они нужны — сначала нажмите «Экспорт»."
+      "Заменить книгу целиком?\n\nТекущие рецепты, продукты и разделы из файла будут заменены. " +
+      (imported.menu ? "Меню восстановится из файла. " : "В этом файле нет меню. Текущее меню очистится. ") +
+      "Чтобы оставить резервную копию, сначала нажмите «Экспорт»."
     )) return;
 
-    recipes = applyImport(recipes, imported, merge ? "merge" : "replace");
-    saveRecipes(recipes);
-
-    if (!merge) {
-      selectedId = null;
-      saveMenu([]);
-      menuItems = [];
-    }
-
+    const before = recipes.length;
+    const next = applyImport(recipes, imported, merge ? "merge" : "replace");
+    if (!next) return;
+    recipes = next;
+    if (!merge) selectedId = null;
+    menuItems = loadMenu();
+    updateProfileChip();
+    renderMemberList();
     render();
-    alert(merge ? `Добавлено ${recipeWord(imported.recipes.length)}.` : "Книга заменена.");
+    alert(merge ? `Добавлено ${recipeWord(recipes.length - before)}.` : "Книга заменена.");
   };
+  reader.onerror = () => alert("Не удалось прочитать файл книги.");
   reader.readAsText(file);
 }
 
@@ -198,7 +214,7 @@ function init() {
     const savedRecipe = sessionStorage.getItem("recipes.selected");
     if (savedRecipe && recipes.some(r => r.id === savedRecipe)) selectedId = savedRecipe;
     const savedView = sessionStorage.getItem("recipes.view");
-    if (savedView && VIEWS[savedView] && savedView !== "recipes") {
+    if (savedView && Object.hasOwn(VIEWS, savedView) && savedView !== "recipes") {
       setView(savedView);
       return;
     }
@@ -211,11 +227,11 @@ function init() {
 // Все .modal — диалоги: role="dialog", фокус внутрь при открытии и обратно к
 // кнопке-открывателю при закрытии, Tab не уходит под затемнение. Escape и клик
 // по фону закрывают только верхнее окно, а если в форме есть несохранённые
-// правки — сначала спрашивают. Кнопки «Отмена» и «Сохранить» закрывают сразу.
+// правки — сначала спрашивают. После сохранения подтверждение не нужно.
 // Окна открываются и напрямую через classList (старый код) — это ловит
 // MutationObserver.
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'a[href], summary, button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function visibleModals() {
   return [...document.querySelectorAll(".modal:not(.hidden)")];
@@ -246,16 +262,21 @@ function setupModal(modal) {
       document.body.classList.add("modal-open");
       if (typeof overlayOpened === "function") overlayOpened();
       modal._opener = document.activeElement;
+      content.scrollTop = 0;
       modal.dataset.dirty = "";
       // setTimeout, а не requestAnimationFrame: rAF не срабатывает в скрытой вкладке.
       setTimeout(() => {
-        const first = content && [...content.querySelectorAll(FOCUSABLE)].find(n => n.offsetParent !== null);
-        (first || content).focus({ preventScroll: false });
+        if (modal.classList.contains("hidden") || visibleModals().at(-1) !== modal) return;
+        // На телефоне при открытии не вызываем клавиатуру и не прокручиваем
+        // длинную форму до первого поля мимо заголовка.
+        const first = !isMobile() && !window.matchMedia("(pointer: coarse)").matches &&
+          [...content.querySelectorAll(FOCUSABLE)].find(n => n.getClientRects().length);
+        (first || content).focus({ preventScroll: true });
       }, 0);
     } else if (!wasHidden && hidden) {
       document.body.classList.toggle("modal-open", visibleModals().length > 0);
       if (typeof overlayClosed === "function") overlayClosed();
-      if (modal._opener && document.contains(modal._opener)) modal._opener.focus();
+      if (!visibleModals().length && modal._opener?.isConnected) modal._opener.focus({ preventScroll: true });
     }
     wasHidden = hidden;
   }).observe(modal, { attributes: true, attributeFilter: ["class"] });
@@ -287,7 +308,7 @@ function onModalKeydown(e) {
   if (!items.length) return;
   const first = items[0];
   const last = items[items.length - 1];
-  if (e.shiftKey && document.activeElement === first) {
+  if (e.shiftKey && (document.activeElement === first || document.activeElement === top.querySelector(".modal-content"))) {
     e.preventDefault();
     last.focus();
   } else if (!e.shiftKey && document.activeElement === last) {

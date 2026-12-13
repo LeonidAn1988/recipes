@@ -196,13 +196,22 @@ function parseAmount(text) {
 
 // pretty: «1 ½» для показа; иначе «1 1/2» — так удобнее править в поле ввода.
 function formatAmount(n, pretty = true) {
-  if (!(n > 0)) return n === 0 ? "0" : "";
+  if (!(n > 0) || !Number.isFinite(n)) return n === 0 ? "0" : "";
+  // В поле редактирования нельзя округлять или разделять разряды пробелом:
+  // даже сохранение без изменений должно вернуть исходное количество.
+  if (!pretty) {
+    const whole = Math.floor(n);
+    const exact = FRACTION_STEPS.find(([value]) => whole + value === n && whole !== n);
+    if (exact) return whole ? `${whole} ${exact[2]}` : exact[2];
+    return n.toLocaleString("ru-RU", { useGrouping: false, maximumSignificantDigits: 21 });
+  }
+  if (n < 0.01) return n.toLocaleString("ru-RU", { maximumSignificantDigits: 2 });
   const whole = Math.floor(n + 1e-9);
   const rest = n - whole;
   if (rest < 0.01) return String(whole);
   const hit = FRACTION_STEPS.find(([v]) => Math.abs(rest - v) < 0.01);
   if (hit) {
-    const f = pretty ? hit[1] : hit[2];
+    const f = hit[1];
     return whole > 0 ? `${whole} ${f}` : f;
   }
   if (1 - rest < 0.01) return String(whole + 1);
@@ -265,7 +274,7 @@ function calcIngredient(ingredient) {
 // total.grams — чистый вес сырых продуктов; total.yieldGrams — выход
 // готового блюда: взвешенный пользователем или оценка по MASS_FACTOR.
 function calcRecipe(recipe) {
-  const method = recipe.method || "raw";
+  const method = COOKING_METHODS.some(m => m.id === recipe.method) ? recipe.method : "raw";
   const rows = (recipe.ingredients || []).map(calcIngredient);
   // Жидкости должно хватать на варку: минимум в 1,5 раза больше крупы.
   // Иначе это соус (сливки к пасте), а крупа варится в воде вне рецепта.
@@ -371,10 +380,11 @@ function calcRecipe(recipe) {
   return { rows, total };
 }
 
-// Извлекает число порций из строки вида "4 порции" или "4".
+// В поле порций допускаются подписи («4 вафли») и дроби («1,5 порции»).
 function parseServings(servings) {
-  const match = String(servings || "").match(/\d+/);
-  return match ? Number(match[0]) : 0;
+  const match = String(servings || "").match(/(?:\d+[\s-]+)?\d+\s*\/\s*\d+|(?:\d+\s*)?[½⅓⅔¼¾⅛⅜⅝⅞]|\d+(?:[,.]\d+)?/);
+  const n = match ? parseAmount(match[0]) : 0;
+  return Number.isFinite(n) ? n : 0;
 }
 
 // Категории ГИ: низкий ≤55, средний 56–69, высокий ≥70.
@@ -395,7 +405,9 @@ function formatQuantity(product, grams) {
 
   // Мелочь вроде лаврового листа весит доли грамма — округление до целых
   // превратило бы её в «0 г».
-  const inGrams = grams >= 1000 ? `${round(grams / 1000, 2)} кг`
+  const small = n => n.toLocaleString("ru-RU", {maximumSignificantDigits: 3});
+  const inGrams = grams < 1 ? `${small(grams)} г`
+    : grams >= 1000 ? `${round(grams / 1000, 2)} кг`
     : grams < 10 ? `${round(grams)} г`
     : `${Math.round(grams)} г`;
 
@@ -410,7 +422,7 @@ function formatQuantity(product, grams) {
 
   if (units["мл"]) {
     const ml = grams / units["мл"];
-    return ml >= 1000 ? `${round(ml / 1000, 2)} л` : `${Math.round(ml)} мл`;
+    return ml >= 1000 ? `${round(ml / 1000, 2)} л` : `${ml < 1 ? small(ml) : Math.round(ml)} мл`;
   }
 
   return inGrams;

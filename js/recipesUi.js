@@ -17,23 +17,61 @@ const KCAL_PRESETS = [
 ];
 
 function initRecipesUi() {
+  recipeDraft.init();
   const nutritionDetails = el("nutritionDetails");
   if (nutritionDetails) nutritionDetails.open = !window.matchMedia("(max-width: 760px)").matches;
-  el("searchInput").addEventListener("input", e => {
-    searchQuery = e.target.value;
-    renderRecipesView();
+  const search = el("searchInput");
+  if ("ResizeObserver" in window) {
+    const header = document.querySelector(".app-header");
+    new ResizeObserver(() => {
+      document.body.style.setProperty("--app-header-height", header.offsetHeight + "px");
+    }).observe(header);
+  }
+  search.addEventListener("input", () => {
+    searchQuery = search.value;
+    if (el("filtersBtn").getAttribute("aria-expanded") === "true") setFiltersOpen(false, false);
+    renderRecipeList();
+    showFirstRecipeResult();
+  });
+  search.addEventListener("keydown", e => {
+    if (e.isComposing || !searchQuery.trim()) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      search.value = "";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      return;
+    }
+    if (e.key !== "Enter" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    if (el("filtersBtn").getAttribute("aria-expanded") === "true") setFiltersOpen(false, false);
+    const first = el("recipeList").firstElementChild;
+    if (!first) return;
+    showFirstRecipeResult();
+    first.focus({ preventScroll: true });
+    if (e.key === "Enter") first.click();
+  });
+  el("searchResetFilters").addEventListener("click", () => {
+    resetRecipeFilters();
+    showFirstRecipeResult();
+    search.focus({ preventScroll: true });
   });
 
   ["kcalMin", "kcalMax"].forEach(id => el(id).addEventListener("input", () => {
     kcalMin = readKcal("kcalMin");
     kcalMax = readKcal("kcalMax");
-    renderRecipesView();
+    renderFiltersAndList();
   }));
 
   el("addRecipeBtn").addEventListener("click", () => openRecipeModal());
-  el("addIngredientBtn").addEventListener("click", () => addIngredientRow());
-  el("addStepBtn").addEventListener("click", () => addStepRow());
-  el("cancelModalBtn").addEventListener("click", closeRecipeModal);
+  el("addIngredientBtn").addEventListener("click", () => focusRecipeField(addIngredientRow()));
+  el("addStepBtn").addEventListener("click", () => focusRecipeField(addStepRow()));
+  el("cancelModalBtn").addEventListener("click", () => closeModal(el("recipeModal")));
+  for (const id of ["detailImage", "formImagePreview"]) {
+    const image = el(id);
+    image.addEventListener("error", () => {
+      if (image.complete && !image.naturalWidth) image.classList.add("hidden");
+    });
+  }
   el("formImage").addEventListener("input", syncImagePreview);
   el("formTags").addEventListener("input", renderTagSuggest);
   COOKING_METHODS.forEach(m => el("formMethod").appendChild(new Option(m.label, m.id)));
@@ -41,26 +79,19 @@ function initRecipesUi() {
     const method = cookingMethodFromSteps(collectSteps());
     if (method) {
       el("formMethod").value = method;
-      announce("Способ приготовления: " + methodLabel(method));
+      el("formMethod").dispatchEvent(new Event("input", { bubbles: true }));
+      el("methodHint").textContent = "Выбран способ «" + methodLabel(method) + "».";
     } else {
-      alert("В шагах нет термообработки с указанным способом. Отметьте у шага этап «Термообработка» и выберите способ.");
+      el("methodHint").textContent = "В шагах ещё не указан способ. Выберите его здесь вручную.";
     }
   });
-  el("formYield").addEventListener("input", () => {
-    const v = el("formYield").value.trim();
-    const bad = v !== "" && !(parseAmount(v) > 0);
-    el("formYield").setCustomValidity(bad ? "Вес в граммах, например 850" : "");
-  });
+  el("formMethod").addEventListener("change", () => { el("methodHint").textContent = ""; });
   el("printRecipeBtn").addEventListener("click", () => window.print());
-  let noteTimer = null;
+  // Сохраняем вместе с вводом, пока выбран именно этот рецепт и профиль.
+  // Отправку в облако отдельно откладывает sync.js.
   el("memberNote").addEventListener("input", () => {
-    clearTimeout(noteTimer);
-    const recipeId = selectedId;
-    const text = el("memberNote").value;
-    noteTimer = setTimeout(() => {
-      saveMemberNote(recipeId, text);
-      el("memberNoteHint").textContent = "Сохранено.";
-    }, 700);
+    const saved = saveMemberNote(selectedId, el("memberNote").value);
+    el("memberNoteHint").textContent = saved ? "Сохранено на устройстве." : "Не удалось сохранить заметку. Скопируйте текст перед выходом.";
   });
   el("noteWhoBtn").addEventListener("click", () => {
     openSettings("Чтобы вести свои заметки, выберите, кто вы, или добавьте своё имя.");
@@ -77,17 +108,15 @@ function initRecipesUi() {
     if (recipe && recipe.steps[i]) startTimer(`${recipe.title}, шаг ${i + 1}`, stepMinutes(recipe.steps[i]));
   });
   el("favoriteBtn").addEventListener("click", () => {
-    if (selectedId && toggleFavorite(selectedId)) renderRecipesView();
+    if (selectedId && toggleFavorite(selectedId)) {
+      renderFiltersAndList();
+      updateFavoriteButton(selectedId);
+    }
   });
-  el("addToMenuBtn").addEventListener("click", () => {
-    if (selectedId) addRecipeToMenu(selectedId);
-  });
+  el("addToMenuBtn").addEventListener("click", openOrAddRecipeMenu);
 
   el("formImageFile").addEventListener("change", e => {
-    readFileAsDataUrl(e.target.files[0], dataUrl => {
-      el("formImage").value = dataUrl;
-      syncImagePreview();
-    });
+    loadRecipePhoto(e.target, el("formImage"));
   });
 
   el("editRecipeBtn").addEventListener("click", () => {
@@ -98,23 +127,71 @@ function initRecipesUi() {
   el("deleteRecipeBtn").addEventListener("click", () => {
     const recipe = recipes.find(r => r.id === selectedId);
     if (!recipe) return;
-    if (!confirm(`Удалить рецепт «${recipe.title}»?`)) return;
-    recipes = recipes.filter(r => r.id !== selectedId);
-    addTombstone(selectedId);
-    removeRecipeFromMenu(selectedId);
-    forgetRecipeInFavorites(selectedId);
+    if (!confirm(`Удалить рецепт «${recipe.title}» вместе с заметками? Он также исчезнет из меню, шаблонов и избранного.`)) return;
+    const next = recipes.filter(r => r.id !== selectedId);
+    if (!saveRecipes(next)) return;
+    recipes = next;
+    menuItems = loadMenu();
     selectedId = null;
-    if (history.state && history.state.recipeDetail) history.back();
-    else closeMobileDetail();
-    saveRecipes(recipes);
+    leaveMobileDetail(true);
     render();
   });
 
-  el("recipeForm").addEventListener("submit", handleRecipeSubmit);
-
-  el("recipeModal").addEventListener("click", e => {
-    // Клик по фону обрабатывает общий менеджер окон (app.js): форму не теряем.
+  const form = el("recipeForm");
+  form.addEventListener("submit", handleRecipeSubmit);
+  // Huawei Browser при потере фокуса может успеть прокрутить окно
+  // между mousedown и click. Тогда касание попадает в саму форму.
+  // Держим фокус до штатного submit, не перехватывая клавишу Enter.
+  form.addEventListener("mousedown", event => {
+    if (event.button === 0 && document.body.classList.contains("kb-compact") &&
+        event.target.closest('.modal-actions button[type="submit"]') &&
+        form.contains(document.activeElement) && document.activeElement.matches("textarea, input")) {
+      event.preventDefault();
+    }
   });
+  form.addEventListener("input", e => {
+    if (e.target.closest("#formIngredients")) recipeParts.refresh();
+    if (e.target.matches(".step-text")) el("partReview")?.remove();
+  });
+  el("sortRange").addEventListener("click", () => {
+    setKcalRange(kcalMax,kcalMin);
+    el("kcalMin").focus();
+  });
+  // В WebKit focusout может прийти между нажатием и отпусканием мыши.
+  // Если добавить подсказку сразу, кнопка «Добавить продукт» уйдёт из-под пальца.
+  let pressing = false;
+  let pendingCheck = null;
+  form.addEventListener("pointerdown", () => { pressing = true; }, true);
+  const release = () => {
+    if (!pressing) return;
+    pressing = false;
+    const check = pendingCheck;
+    pendingCheck = null;
+    if (check) setTimeout(check, 0);
+  };
+  document.addEventListener("pointerup", release, true);
+  document.addEventListener("pointercancel", release, true);
+  form.addEventListener("focusout", e => {
+    const field = e.target;
+    if (!field.matches("input, textarea, select") || form.closest(".hidden")) return;
+    const check = () => {
+      if (form.closest(".hidden") || !field.isConnected) return;
+      field.dataset.visited = "1";
+      if (field.matches(".ing-product")) normalizeProductField(field);
+      validateRecipeForm(false);
+    };
+    if (pressing) pendingCheck = check;
+    else check();
+  });
+  form.addEventListener("input", e => {
+    if (e.target.matches(".ing-amount") && /[а-яё]/i.test(e.target.value)) e.target.dataset.visited = "1";
+    if (e.target.dataset.visited || e.target.hasAttribute("aria-invalid") ||
+        form.dataset.submitted || !e.target.matches("input, textarea")) validateRecipeForm(false);
+  });
+  form.addEventListener("change", e => {
+    if (e.target.matches("select, input[type=file]")) validateRecipeForm(false);
+  });
+
 }
 
 // --- Список ---
@@ -140,25 +217,41 @@ function parseTags(text) {
     .filter(t => t && !seen.has(t) && seen.add(t));
 }
 
-// Ищет по названию, составу и тегам: «что приготовить из кабачков» — частый вопрос.
-// Выбранные теги сужают список: рецепт должен иметь их все.
-function getFilteredRecipes() {
-  const q = searchQuery.trim().toLowerCase().replace(/^#/, "");
+// Прокрутка списка не должна менять позицию в открытом справа рецепте.
+function showFirstRecipeResult() {
+  window.scrollTo(0, 0);
+  el("recipeList").closest(".sidebar").scrollTop = 0;
+}
+
+// Сначала само блюдо, затем совпадения по составу и тегам.
+// Внутри каждой группы сохраняем порядок книги.
+function getRecipeMatches(q, tagsOnly) {
   const byKcal = kcalMin !== null || kcalMax !== null;
   const favorites = favoriteIds();
   const mine = currentMemberId();
-  return recipes.filter(r => {
-    if (activeCategory !== "all" && r.category !== activeCategory) return false;
-    if (byKcal && !kcalInRange(r)) return false;
-    const tags = r.tags || [];
-    if (onlyFavorites && !favorites.has(r.id)) return false;
-    if (onlyMine && (!mine || r.createdBy !== mine)) return false;
-    if ([...activeTags].some(t => !tags.includes(t))) return false;
-    if (!q) return true;
-    if (r.title.toLowerCase().includes(q)) return true;
-    if (tags.some(t => t.includes(q))) return true;
-    return (r.ingredients || []).some(i => i.product.toLowerCase().includes(q));
-  });
+  const requiredTags = [...activeTags];
+  const matches = [];
+  for (const recipe of recipes) {
+    if (activeCategory !== "all" && recipe.category !== activeCategory) continue;
+    if (byKcal && !kcalInRange(recipe)) continue;
+    if (onlyFavorites && !favorites.has(recipe.id)) continue;
+    if (onlyMine && (!mine || recipe.createdBy !== mine)) continue;
+    const tags = recipe.tags || [];
+    if (requiredTags.some(t => !tags.includes(t))) continue;
+    const title = norm(recipe.title);
+    if (!tagsOnly && title.includes(q)) {
+      matches.push({ recipe, rank: title === q ? 0 : title.startsWith(q) ? 1 : 2 });
+      continue;
+    }
+    const product = !tagsOnly && recipe.ingredients?.find(i => productMatchIndex(i.product, q) >= 0);
+    if (product) {
+      matches.push({ recipe, rank: 3, product: product.product });
+      continue;
+    }
+    const tag = tags.find(t => norm(t).includes(q));
+    if (tag) matches.push({ recipe, rank: 4, tag });
+  }
+  return q ? matches.sort((a, b) => a.rank - b.rank) : matches;
 }
 
 function readKcal(id) {
@@ -185,7 +278,7 @@ function setKcalRange(min, max) {
   kcalMax = max;
   el("kcalMin").value = min ?? "";
   el("kcalMax").value = max ?? "";
-  renderRecipesView();
+  renderFiltersAndList();
 }
 
 function renderKcalPresets() {
@@ -213,7 +306,7 @@ function renderKcalPresets() {
 function toggleTagFilter(tag) {
   if (activeTags.has(tag)) activeTags.delete(tag);
   else activeTags.add(tag);
-  renderRecipesView();
+  renderFiltersAndList();
 }
 
 function renderTagFilters() {
@@ -241,7 +334,7 @@ function renderTagFilters() {
     reset.textContent = "Сбросить теги";
     reset.addEventListener("click", () => {
       activeTags.clear();
-      renderRecipesView();
+      renderFiltersAndList();
     });
     wrap.appendChild(reset);
   }
@@ -268,21 +361,23 @@ function renderCategoryFilters() {
       return;
     }
     onlyFavorites = !onlyFavorites;
-    renderRecipesView();
+    renderFiltersAndList();
   });
   wrap.appendChild(fav);
   wrap.appendChild(mineChip(onlyMine, value => {
     onlyMine = value;
-    renderRecipesView();
+    renderFiltersAndList();
   }));
-  ["all", ...getCategories()].forEach(cat => {
+  const categories = getCategories();
+  if (!categories.includes(activeCategory)) activeCategory = "all";
+  ["all", ...categories].forEach(cat => {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "chip" + (activeCategory === cat ? " active" : "");
     chip.textContent = cat === "all" ? "Все" : cat;
     chip.addEventListener("click", () => {
       activeCategory = cat;
-      renderRecipesView();
+      renderFiltersAndList();
     });
     wrap.appendChild(chip);
   });
@@ -292,26 +387,50 @@ function renderRecipeList() {
   const listEl = el("recipeList");
   listEl.innerHTML = "";
 
-  const filtered = getFilteredRecipes();
+  const query = norm(searchQuery.trim());
+  const q = query.replace(/^#/, "");
+  const tagsOnly = query.startsWith("#");
+  const filtered = getRecipeMatches(q, tagsOnly);
   const favorites = favoriteIds();
+  const authors = new Map(loadProfiles().members.map(m => [m.id, m.name]));
+  listEl.closest(".sidebar").classList.toggle("has-query", !!query);
+  const status = el("recipeSearchStatus");
+  const count = filtered.length;
+  const reversed = kcalMin !== null && kcalMax !== null && kcalMin > kcalMax;
+  el("rangeHelp").hidden = !reversed;
+  el("rangeHelp").firstElementChild.textContent = reversed ? "Нижняя граница выше верхней." : "";
+  el("recipeListEmpty").textContent = reversed ? "Проверьте границы в фильтре калорий." : "Ничего не найдено.";
+  if (status.textContent !== (query ? recipeWord(count) : "")) {
+    status.replaceChildren();
+    if (query) {
+      const word = document.createElement("span");
+      word.textContent = " " + plural(count, "рецепт", "рецепта", "рецептов");
+      status.append(String(count), word);
+    }
+  }
+  el("searchResetFilters").classList.toggle("hidden", !query || !el("activeFilters").childElementCount);
   el("recipeListEmpty").classList.toggle("hidden", filtered.length > 0);
 
-  filtered.forEach(recipe => {
+  filtered.forEach(({ recipe, product, tag }) => {
     const { total } = calcRecipe(recipe);
     const perServing = total.complete ? total.perServing : null;
 
     const li = document.createElement("li");
     li.className = "recipe-item" + (recipe.id === selectedId ? " selected" : "");
+    if (recipe.id === selectedId) li.setAttribute("aria-current", "true");
 
     const title = document.createElement("div");
     title.className = "recipe-item-title";
-    title.textContent = recipe.title;
+    highlightMatch(title, recipe.title, tagsOnly ? "" : q);
 
     const meta = document.createElement("div");
     meta.className = "recipe-item-category";
     meta.textContent = perServing
       ? `${recipe.category} · ${Math.round(perServing.kcal)} ккал/порция`
       : recipe.category + (total.complete ? "" : " · расчёт неполный");
+
+    const author = authors.get(recipe.createdBy);
+    if (author) meta.textContent += ` · ${author}`;
 
     if (favorites.has(recipe.id)) {
       const star = document.createElement("span");
@@ -321,14 +440,33 @@ function renderRecipeList() {
       title.prepend(star, " ");
     }
 
-    li.append(title, meta);
+    li.appendChild(title);
+    if (product || tag) {
+      const match = document.createElement("div");
+      match.className = "recipe-item-match";
+      if (product) {
+        match.append("В составе — ");
+        highlightMatch(match, product, q, productMatchIndex(product, q));
+      } else {
+        match.append("#");
+        highlightMatch(match, tag, q);
+      }
+      li.appendChild(match);
+    }
+    li.appendChild(meta);
     // Пункт открывается и с клавиатуры (Enter / пробел).
     li.tabIndex = 0;
     li.setAttribute("role", "button");
     li.dataset.recipeId = recipe.id;
     const open = () => {
       selectedId = recipe.id;
-      renderRecipesView();
+      const previous = listEl.querySelector(".selected");
+      previous?.classList.remove("selected");
+      previous?.removeAttribute("aria-current");
+      li.classList.add("selected");
+      li.setAttribute("aria-current", "true");
+      renderDetail();
+      document.querySelector(".content").scrollTop = 0;
       openMobileDetail();
     };
     li.addEventListener("click", open);
@@ -580,13 +718,13 @@ function renderSteps(recipe) {
     }
 
     // Количество упомянутых в шаге ингредиентов — чтобы не листать к списку.
-    const mentioned = ingredientsInStep(step.text, recipe.ingredients);
+    const mentioned = stepIngredientIndices(step, recipe.ingredients);
     if (mentioned.length) {
       const needs = document.createElement("div");
       needs.className = "step-needs";
       needs.textContent = "Нужно: " + mentioned.map(k => {
-        const ing = recipe.ingredients[k];
-        return `${ing.product} — ${ing.unit === "по вкусу" ? "по вкусу" : formatAmount(Number(ing.amount) || 0) + " " + ing.unit}`;
+        const ing = ingredientAt(recipe.ingredients[k], step);
+        return `${ing.product} — ${ingredientLabel(ing)}`;
       }).join("; ");
       body.appendChild(needs);
     }
@@ -711,12 +849,26 @@ function renderVideo(recipe) {
   if (block) slot.appendChild(block);
 }
 
+function updateFavoriteButton(id) {
+  const fav = isFavorite(id);
+  el("favoriteBtn").innerHTML = fav ? '<span aria-hidden="true">★</span><span class="btn-label"> В избранном</span>' : '<span aria-hidden="true">☆</span><span class="btn-label"> В избранное</span>';
+  el("favoriteBtn").setAttribute("aria-label", fav ? "Убрать из избранного" : "Добавить в избранное");
+  el("favoriteBtn").setAttribute("aria-pressed", String(fav));
+  el("favoriteBtn").classList.toggle("is-fav", fav);
+}
+
 function renderDetail() {
   const recipe = recipes.find(r => r.id === selectedId);
+  try {
+    if (recipe) sessionStorage.setItem("recipes.selected", selectedId);
+    else sessionStorage.removeItem("recipes.selected");
+  } catch {}
 
   if (!recipe) {
+    leaveMobileDetail();
     el("emptyState").classList.remove("hidden");
     el("recipeDetail").classList.add("hidden");
+    el("videoWrap").replaceChildren();
     return;
   }
 
@@ -726,14 +878,13 @@ function renderDetail() {
   el("detailTitle").textContent = recipe.title;
   el("backTitle").textContent = recipe.title;
   const cs = cookState(recipe.id);
-  const started = cs.steps.length || cs.ings.length;
+  const started = cs.session || cs.steps.length || cs.ings.length;
   el("cookBtn").textContent = cs.finished ? "🍳 Готовить снова"
-    : started && (recipe.steps || []).length ? `🍳 Продолжить (шаг ${Math.min(cs.step + 1, recipe.steps.length)})` : "🍳 Готовить";
-  const fav = isFavorite(recipe.id);
-  el("favoriteBtn").innerHTML = fav ? '<span aria-hidden="true">★</span><span class="btn-label"> В избранном</span>' : '<span aria-hidden="true">☆</span><span class="btn-label"> В избранное</span>';
-  el("favoriteBtn").setAttribute("aria-label", fav ? "Убрать из избранного" : "Добавить в избранное");
-  el("favoriteBtn").setAttribute("aria-pressed", String(fav));
-  el("favoriteBtn").classList.toggle("is-fav", fav);
+    : cs.session?.reviewAt ? "Сохранить результат"
+    : started ? (recipe.steps?.length ? `🍳 Продолжить (шаг ${Math.min(cs.step + 1, recipe.steps.length)})` : "🍳 Продолжить") : "🍳 Готовить";
+  renderCookHistory(recipe);
+  updateFavoriteButton(recipe.id);
+  renderRecipeMenuAction(recipe.id);
   el("detailCategory").textContent = recipe.category;
 
   const timeEl = el("detailTime");
@@ -760,6 +911,8 @@ function renderDetail() {
     imgEl.classList.remove("hidden");
   } else {
     imgEl.classList.add("hidden");
+    imgEl.removeAttribute("src");
+    imgEl.alt = "";
   }
 
   const { rows, total } = calcRecipe(recipe);
@@ -803,7 +956,7 @@ function renderDetail() {
   el("memberNote").value = memberNote(recipe.id);
   el("memberNote").classList.toggle("hidden", !me);
   el("noteWhoBtn").classList.toggle("hidden", Boolean(me));
-  el("memberNoteHint").textContent = me ? "Заметки видны только вам и сохраняются автоматически." : "Заметки у каждого члена семьи свои — сначала выберите, кто вы.";
+  el("memberNoteHint").textContent = me ? "Заметка сохраняется в вашем профиле в общей книге." : "Заметки у каждого члена семьи свои — сначала выберите, кто вы.";
 }
 
 // Теги в карточке кликабельны: нажатие показывает все рецепты с этим тегом.
@@ -817,14 +970,18 @@ function renderDetailTags(recipe) {
     chip.type = "button";
     chip.className = "chip chip-tag" + (activeTags.has(tag) ? " active" : "");
     chip.textContent = "#" + tag;
+    chip.setAttribute("aria-pressed", String(activeTags.has(tag)));
     chip.title = "Показать все рецепты с этим тегом";
-    chip.addEventListener("click", () => toggleTagFilter(tag));
+    chip.addEventListener("click", () => {
+      toggleTagFilter(tag);
+      if (isMobile()) el("backToListBtn").click();
+    });
     wrap.appendChild(chip);
   });
 }
 
 // Сброс всех фильтров списка (кнопка «Сбросить» в листе фильтров).
-function resetRecipeFilters() {
+function resetRecipeFilters(redraw = true) {
   activeCategory = "all";
   activeTags.clear();
   onlyFavorites = false;
@@ -833,7 +990,7 @@ function resetRecipeFilters() {
   kcalMax = null;
   el("kcalMin").value = "";
   el("kcalMax").value = "";
-  renderRecipesView();
+  if (redraw) renderFiltersAndList();
 }
 
 // Активные фильтры — строкой чипов над списком (видно на телефоне, где сами
@@ -857,20 +1014,34 @@ function renderActiveFilters() {
     chip.className = "chip active";
     chip.textContent = label + " ✕";
     chip.setAttribute("aria-label", `Убрать фильтр: ${label}`);
-    chip.addEventListener("click", () => { clear(); renderRecipesView(); });
+    chip.addEventListener("click", () => { clear(); renderFiltersAndList(); });
     wrap.appendChild(chip);
   });
   wrap.classList.toggle("hidden", items.length === 0);
   el("filtersBtn").textContent = items.length ? `Фильтры · ${items.length}` : "Фильтры";
 }
 
-function renderRecipesView() {
-  try { if (selectedId) sessionStorage.setItem("recipes.selected", selectedId); } catch {}
+function renderFiltersAndList(refreshTags = true) {
+  const focused = document.activeElement;
+  const group = focused?.closest(".category-filters, .tag-filters, .kcal-presets, .detail-tags");
   renderKcalPresets();
-  renderActiveFilters();
   renderCategoryFilters();
   renderTagFilters();
+  renderActiveFilters();
   renderRecipeList();
+  const recipe = recipes.find(r => r.id === selectedId);
+  if (refreshTags && recipe) renderDetailTags(recipe);
+  document.querySelectorAll("#filtersPanel .chip:not(.chip-reset)").forEach(chip => {
+    chip.setAttribute("aria-pressed", String(chip.classList.contains("active")));
+  });
+  if (group) {
+    const replacement = [...group.children].find(n => n.textContent === focused.textContent);
+    (replacement || el("filtersBtn")).focus({ preventScroll: true });
+  }
+}
+
+function renderRecipesView() {
+  renderFiltersAndList(false);
   renderDetail();
 }
 
@@ -903,6 +1074,7 @@ function dragHandle(row, what, onDrop) {
     const sibling = e.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
     if (!sibling) return;
     row.parentNode.insertBefore(row, e.key === "ArrowUp" ? sibling : sibling.nextElementSibling);
+    row.dispatchEvent(new Event("input", { bubbles: true }));
     handle.focus();
     const rows = [...row.parentNode.children];
     announce(`Позиция ${rows.indexOf(row) + 1} из ${rows.length}`);
@@ -912,8 +1084,11 @@ function dragHandle(row, what, onDrop) {
   let scroller = null;
   let lastY = 0;
   let scrollTimer = null;
+  let pointer = null;
+  let initialNext = null;
 
   function reorder(y) {
+    if (!row.isConnected) return finish();
     const siblings = [...row.parentNode.children].filter(n => n !== row);
     const next = siblings.find(n => {
       const r = n.getBoundingClientRect();
@@ -943,24 +1118,32 @@ function dragHandle(row, what, onDrop) {
   // Слушаем документ, а не саму ручку: при переносе строки в DOM браузер
   // снимает захват указателя, и события ручке перестают приходить.
   function onMove(e) {
+    if (e.pointerId !== pointer) return;
     lastY = e.clientY;
     reorder(lastY);
     e.preventDefault();
   }
 
-  function finish() {
+  function finish(e) {
+    if (pointer === null || (e?.pointerId != null && e.pointerId !== pointer)) return;
+    pointer = null;
     row.classList.remove("dragging");
     document.body.classList.remove("is-dragging");
     cancelAnimationFrame(scrollTimer);
     document.removeEventListener("pointermove", onMove);
     document.removeEventListener("pointerup", finish);
     document.removeEventListener("pointercancel", finish);
+    window.removeEventListener("blur", finish);
+    scroller = null;
+    if (row.nextElementSibling !== initialNext) row.dispatchEvent(new Event("input", { bubbles: true }));
     if (onDrop) onDrop();
   }
 
   handle.addEventListener("pointerdown", e => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary || pointer !== null) return;
     e.preventDefault();
+    pointer = e.pointerId;
+    initialNext = row.nextElementSibling;
     scroller = row.closest(".modal-content");
     lastY = e.clientY;
     row.classList.add("dragging");
@@ -968,6 +1151,7 @@ function dragHandle(row, what, onDrop) {
     document.addEventListener("pointermove", onMove, { passive: false });
     document.addEventListener("pointerup", finish);
     document.addEventListener("pointercancel", finish);
+    window.addEventListener("blur", finish);
     scrollTimer = requestAnimationFrame(autoScroll);
   });
 
@@ -976,43 +1160,71 @@ function dragHandle(row, what, onDrop) {
 
 // --- Форма: ингредиенты ---
 
+function normalizeProductField(field) {
+  const text = field.value.trim().replace(/\s+/g, " ");
+  if (!text || field.value === field.closest("tr").originalIngredient.product) return;
+  const options = PRODUCTS.filter(p => norm(p.name) === norm(text));
+  const name = findProduct(text)?.name || (options.length === 1 ? options[0].name : text);
+  if (name !== field.value) {
+    field.value = name;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+}
+
+function ingredientStarted(row) {
+  return row.querySelector(".ing-product").value.trim() ||
+    row.querySelector(".ing-amount").value.trim() || row.querySelector(".ing-unit").value !== "г";
+}
+
 function addIngredientRow(ing = { product: "", amount: "", unit: "г" }) {
   const tr = document.createElement("tr");
-  // Процент отходов, поправленный в калькуляторе выхода, в форме не виден,
-  // но должен пережить сохранение рецепта.
-  if (ing.waste !== undefined && ing.waste !== null) tr.dataset.waste = ing.waste;
+  tr.originalIngredient = ing;
+  recipeParts.setupItem(tr, ing);
 
   const productInput = document.createElement("input");
   productInput.type = "text";
   productInput.setAttribute("list", "productsList");
   productInput.className = "ing-product";
   productInput.value = ing.product;
-  productInput.placeholder = "Начните вводить продукт";
-  productInput.required = true;
+  productInput.placeholder = "Например, Морковь";
 
   const amountInput = document.createElement("input");
   // Текстовое поле, а не числовое: иначе не ввести «1/2» или «½».
   amountInput.type = "text";
   amountInput.autocomplete = "off";
   amountInput.className = "ing-amount";
-  amountInput.placeholder = "1/2, 1,5…";
-  amountInput.value = ing.amount === "" || ing.amount === undefined ? "" : formatAmount(Number(ing.amount) || 0, false);
-  amountInput.required = true;
-  amountInput.addEventListener("input", () => {
-    const bad = amountInput.value.trim() !== "" && isNaN(parseAmount(amountInput.value));
-    amountInput.setCustomValidity(bad ? "Число или дробь: 2, 1,5, 1/2, 1 1/2" : "");
-    amountInput.classList.toggle("unknown-product", bad);
-  });
+  amountInput.placeholder = "200 или ½";
+  amountInput.value = ing.amount === "" || ing.amount == null ? "" : formatAmount(Number(ing.amount), false);
 
   const unitSelect = document.createElement("select");
   unitSelect.className = "ing-unit";
+  function syncAmount() {
+    const toTaste = unitSelect.value === "по вкусу";
+    amountInput.disabled = toTaste;
+    amountInput.placeholder = toTaste ? "Не нужно" : "200 или ½";
+    if (toTaste && amountInput.value) {
+      amountInput.dataset.previous = amountInput.value;
+      amountInput.value = "";
+    } else if (!toTaste && amountInput.dataset.previous) {
+      amountInput.value = amountInput.dataset.previous;
+      delete amountInput.dataset.previous;
+    }
+  }
+  unitSelect.addEventListener("change", syncAmount);
 
   const removeBtn = document.createElement("button");
   removeBtn.type = "button";
   removeBtn.className = "btn-icon";
   removeBtn.textContent = "✕";
   removeBtn.title = "Удалить ингредиент";
-  removeBtn.addEventListener("click", () => tr.remove());
+  removeBtn.addEventListener("click", () => {
+    const name = productInput.value.trim();
+    if (ingredientStarted(tr) && !confirm(name ? `Убрать «${name}» из рецепта?` : "Убрать этот ингредиент из рецепта?")) return;
+    tr.remove();
+    numberIngredients();
+    recipeParts.refresh();
+    el("recipeForm").dispatchEvent(new Event("input", { bubbles: true }));
+  });
 
   // Список единиц зависит от продукта: у яйца есть «шт», у молока — «стакан».
   function refreshUnits(preferred) {
@@ -1026,24 +1238,44 @@ function addIngredientRow(ing = { product: "", amount: "", unit: "г" }) {
       opt.textContent = u;
       unitSelect.appendChild(opt);
     });
-    unitSelect.value = Object.keys(units).includes(current) ? current : "г";
-    productInput.classList.toggle("unknown-product", productInput.value !== "" && !product);
-    productInput.title = productInput.classList.contains("unknown-product")
-      ? "Продукта нет в базе — БЖУ и ГИ не посчитаются"
-      : "";
+    // У импортированного рецепта может быть своя мера. Нельзя молча
+    // заменить её на граммы при открытии или правке названия продукта.
+    if (current && !Object.hasOwn(units, current)) unitSelect.add(new Option(current, current));
+    unitSelect.value = current || "г";
+    syncAmount();
   }
 
   productInput.addEventListener("input", () => refreshUnits());
   refreshUnits(ing.unit);
 
-  [dragHandle(tr, "ингредиент"), productInput, amountInput, unitSelect, removeBtn].forEach(node => {
+  [dragHandle(tr, "ингредиент", numberIngredients), productInput, amountInput, unitSelect, removeBtn].forEach(node => {
     const td = document.createElement("td");
-    td.appendChild(node);
+    if (node === productInput || node === amountInput || node === unitSelect) {
+      const label = document.createElement("label");
+      label.className = "ingredient-field";
+      const caption = document.createElement("span");
+      caption.className = "ingredient-field-label";
+      caption.textContent = node === productInput ? "Продукт" : node === amountInput ? "Количество" : "Единица";
+      label.append(caption, node);
+      td.appendChild(label);
+    } else td.appendChild(node);
     tr.appendChild(td);
   });
   tr.firstChild.className = "drag-cell";
 
+  const messages = document.createElement("td");
+  messages.className = "ingredient-messages";
+  tr.appendChild(messages);
   el("formIngredients").appendChild(tr);
+  numberIngredients();
+  return productInput;
+}
+
+function numberIngredients() {
+  el("formIngredients").querySelectorAll("tr").forEach((row, i) => {
+    row.querySelector(".btn-icon").setAttribute("aria-label", `Удалить продукт ${i + 1}`);
+    row.querySelector(".drag-handle").setAttribute("aria-label", `Переместить продукт ${i + 1} стрелками вверх и вниз`);
+  });
 }
 
 function collectIngredients() {
@@ -1051,9 +1283,18 @@ function collectIngredients() {
     const ing = {
       product: tr.querySelector(".ing-product").value.trim(),
       amount: parseAmount(tr.querySelector(".ing-amount").value) || 0,
-      unit: tr.querySelector(".ing-unit").value
+      unit: tr.querySelector(".ing-unit").value,
+      ...recipeParts.parts(tr)
     };
-    if (tr.dataset.waste !== undefined) ing.waste = Number(tr.dataset.waste);
+    const old = tr.originalIngredient;
+    if (old.product === ing.product) {
+      if (old.cookUses) ing.cookUses = old.cookUses;
+      if (old.waste != null) ing.waste = old.waste;
+      if (old.unit === ing.unit) {
+        if (ing.unit === "по вкусу") ing.amount = old.amount ?? 0;
+        if (old.sourceAmount && old.amount === ing.amount) ing.sourceAmount = old.sourceAmount;
+      }
+    }
     return ing;
   }).filter(i => i.product);
 }
@@ -1076,22 +1317,50 @@ function addStepRow(step = { text: "", image: "" }) {
   removeBtn.textContent = "✕";
   removeBtn.title = "Удалить шаг";
   removeBtn.addEventListener("click", () => {
+    if ((textarea.value.trim() || recipeParts.has(row) || stepHasDetails(row)) && !confirm(`Удалить ${num.textContent.toLowerCase()} из рецепта?`)) return;
+    recipeParts.remove(row);
     row.remove();
     renumberSteps();
+    recipeParts.refresh();
+    el("recipeForm").dispatchEvent(new Event("input", { bubbles: true }));
   });
 
   const title = document.createElement("span");
   title.className = "step-title";
   title.append(dragHandle(row, "шаг", renumberSteps), num);
 
-  header.append(title, removeBtn);
+  const actions = document.createElement("div");
+  actions.className = "step-actions";
+  [-1, 1].forEach(direction => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-secondary btn-small step-move";
+    button.dataset.direction = String(direction);
+    button.textContent = direction < 0 ? "Выше" : "Ниже";
+    button.addEventListener("click", () => {
+      const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+      if (!sibling) return;
+      const top = header.getBoundingClientRect().top;
+      if (direction < 0) row.parentNode.insertBefore(row, sibling);
+      else row.parentNode.insertBefore(sibling, row);
+      renumberSteps();
+      row.dispatchEvent(new Event("input", { bubbles: true }));
+      const modal = row.closest(".modal-content");
+      if (modal) modal.scrollTop += header.getBoundingClientRect().top - top;
+      const focus = button.disabled ? actions.querySelector(".step-move:not(:disabled)") : button;
+      focus?.focus({ preventScroll: true });
+      announce(`Шаг перемещён на позицию ${[...row.parentNode.children].indexOf(row) + 1}`);
+    });
+    actions.appendChild(button);
+  });
+  actions.appendChild(removeBtn);
+  header.append(title, actions);
 
   const textarea = document.createElement("textarea");
   textarea.className = "step-text";
   textarea.rows = 2;
   textarea.placeholder = "Что сделать на этом шаге";
   textarea.value = step.text;
-  textarea.required = true;
 
   const media = document.createElement("div");
   media.className = "media-input";
@@ -1120,24 +1389,47 @@ function addStepRow(step = { text: "", image: "" }) {
     }
   }
 
-  fileInput.addEventListener("change", () => {
-    readFileAsDataUrl(fileInput.files[0], dataUrl => {
-      imageInput.value = dataUrl;
-      syncPreview();
-    });
-  });
+  fileInput.addEventListener("change", () => loadRecipePhoto(fileInput, imageInput));
   imageInput.addEventListener("input", syncPreview);
   syncPreview();
 
   media.append(imageInput, fileInput);
-  row.append(header, textarea, stepMetaEditor(step), media, preview);
+  const extra = document.createElement("details");
+  extra.className = "step-extra";
+  const summary = document.createElement("summary");
+  summary.textContent = "Время, способ и фото шага";
+  extra.append(summary, stepMetaEditor(step), media, preview);
+  row.append(header, textarea);
+  recipeParts.add(row, step);
+  row.append(extra);
+  extra.open = stepHasDetails(row);
   el("formSteps").appendChild(row);
   renumberSteps();
+  return textarea;
+}
+
+function stepHasDetails(row) {
+  return [...row.querySelectorAll(".step-extra input, .step-extra select")].some(field => {
+    if (field.type === "checkbox") return field.checked;
+    if (field.type === "file") return field.dataset.loading;
+    return field.value.trim();
+  });
 }
 
 function renumberSteps() {
+  el("partReview")?.remove();
   el("formSteps").querySelectorAll(".step-number").forEach((node, i) => {
     node.textContent = `Шаг ${i + 1}`;
+    const row = node.closest(".step-row");
+    row.querySelector(".btn-icon").setAttribute("aria-label", `Удалить шаг ${i + 1}`);
+    row.querySelector(".step-text").setAttribute("aria-label", `Шаг ${i + 1}. Действие`);
+    row.querySelector(".step-image-url").setAttribute("aria-label", `Шаг ${i + 1}. Ссылка на фото`);
+    row.querySelector(".file-input").setAttribute("aria-label", `Шаг ${i + 1}. Загрузить фото`);
+    row.querySelectorAll(".step-move").forEach(button => {
+      const up = button.dataset.direction === "-1";
+      button.disabled = up ? !row.previousElementSibling : !row.nextElementSibling;
+      button.setAttribute("aria-label", `Переместить шаг ${i + 1} ${up ? "выше" : "ниже"}`);
+    });
   });
 }
 
@@ -1145,15 +1437,49 @@ function collectSteps() {
   return [...el("formSteps").querySelectorAll(".step-row")].map(row => ({
     text: row.querySelector(".step-text").value.trim(),
     image: row.querySelector(".step-image-url").value.trim(),
-    ...readStepMeta(row)
+    ...readStepMeta(row),
+    ...recipeParts.stepData(row)
   })).filter(s => s.text);
 }
 
 // --- Модалка рецепта ---
 
+// Если пока читается файл открыли другую форму или выбрали другое фото,
+// запоздалый результат не должен переписывать новое значение.
+function loadRecipePhoto(input, target) {
+  const file = input.files[0];
+  delete input.dataset.loading;
+  if (!file) return;
+  const before = target.value;
+  const reader = new FileReader();
+  input.dataset.loading = "1";
+  reader.onloadend = () => {
+    if (!input.isConnected || input.files[0] !== file) return;
+    delete input.dataset.loading;
+    if (target.value !== before) return;
+    if (reader.error || !String(reader.result).startsWith("data:image/")) {
+      alert("Не удалось прочитать изображение. Выберите другой файл.");
+      return;
+    }
+    target.value = reader.result;
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  reader.readAsDataURL(file);
+}
+
 function openRecipeModal(recipe) {
   const form = el("recipeForm");
   form.reset();
+  delete form.dataset.submitted;
+  delete form.dataset.issueList;
+  form.querySelectorAll("[data-visited]").forEach(node => delete node.dataset.visited);
+  form.querySelectorAll("[data-feedback]").forEach(clearRecipeFeedback);
+  form.querySelectorAll("details").forEach(section => { section.open = false; });
+  el("methodHint").textContent = "";
+  delete el("formImageFile").dataset.loading;
+  el("recipeFormErrors").classList.add("hidden");
+  el("recipeFormErrors").replaceChildren();
+  [...form.elements].forEach(field => field.setCustomValidity?.(""));
   el("importReviewField")?.remove();
   if (recipe?.nutritionReview?.status === "needs-review") {
     const label = document.createElement("label");
@@ -1180,6 +1506,7 @@ function openRecipeModal(recipe) {
     el("formYield").value = recipe.yieldGrams ? formatAmount(recipe.yieldGrams, false) : "";
     el("formImage").value = recipe.image || "";
     el("formVideo").value = recipe.video || "";
+    el("formImage").closest("details").open = Boolean(recipe.image || recipe.video);
 
     (recipe.ingredients || []).forEach(i => addIngredientRow(i));
     (recipe.steps || []).forEach(s => addStepRow(s));
@@ -1192,9 +1519,11 @@ function openRecipeModal(recipe) {
     addStepRow();
   }
 
+  recipeParts.refresh();
   syncImagePreview();
   renderTagSuggest();
   el("recipeModal").classList.remove("hidden");
+  recipeDraft.open();
 }
 
 function syncImagePreview() {
@@ -1205,6 +1534,7 @@ function syncImagePreview() {
     preview.classList.remove("hidden");
   } else {
     preview.classList.add("hidden");
+    preview.removeAttribute("src");
   }
 }
 
@@ -1223,7 +1553,7 @@ function renderTagSuggest() {
       const list = parseTags(el("formTags").value);
       const next = list.includes(tag) ? list.filter(t => t !== tag) : [...list, tag];
       el("formTags").value = next.join(", ");
-      renderTagSuggest();
+      el("formTags").dispatchEvent(new Event("input", { bubbles: true }));
     });
     wrap.appendChild(chip);
   });
@@ -1233,8 +1563,205 @@ function closeRecipeModal() {
   el("recipeModal").classList.add("hidden");
 }
 
+// Список ошибок и подсказки у полей используют одни и те же правила.
+function focusRecipeField(field) {
+  for (let section = field.closest("details"); section; section = section.parentElement.closest("details")) {
+    section.open = true;
+  }
+  field.focus({ preventScroll: true });
+  field.scrollIntoView({ block: "center" });
+}
+
+let recipeFeedbackId = 0;
+
+function clearRecipeFeedback(field) {
+  const id = field.dataset.feedback;
+  if (!id) return;
+  el(id)?.remove();
+  const ids = (field.getAttribute("aria-describedby") || "").split(" ").filter(v => v && v !== id);
+  if (ids.length) field.setAttribute("aria-describedby", ids.join(" "));
+  else field.removeAttribute("aria-describedby");
+  field.removeAttribute("aria-invalid");
+  delete field.dataset.feedback;
+}
+
+function showRecipeFeedback(field, issue) {
+  const previous = field.dataset.feedback && el(field.dataset.feedback);
+  if (previous?.dataset.message === issue.message && previous.querySelector("button")?.textContent === issue.fix?.label) return;
+  clearRecipeFeedback(field);
+  const hint = document.createElement("span");
+  hint.className = issue.advice ? "field-advice" : "field-error";
+  hint.id = "recipe-feedback-" + ++recipeFeedbackId;
+  hint.dataset.message = issue.message;
+  hint.textContent = issue.message;
+  if (!issue.advice) field.setAttribute("aria-invalid", "true");
+  field.dataset.feedback = hint.id;
+  const help = field.getAttribute("aria-describedby");
+  field.setAttribute("aria-describedby", help ? help + " " + hint.id : hint.id);
+  const row = field.closest("#formIngredients tr");
+  if (row) row.querySelector(".ingredient-messages").appendChild(hint);
+  else field.insertAdjacentElement("afterend", hint);
+
+  if (issue.fix) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-secondary";
+    button.textContent = issue.fix.label;
+    button.addEventListener("click", issue.fix.apply);
+    hint.appendChild(button);
+  }
+}
+
+// «200 г» и «по вкусу» часто вводят прямо в поле количества. Предлагаем
+// перенос в список единиц только при точном соответствии доступной мере.
+function amountCorrection(amount, unit) {
+  const value = norm(amount.value.trim());
+  const option = [...unit.options].sort((a, b) => b.value.length - a.value.length)
+    .find(o => value.endsWith(norm(o.value)));
+  if (!option) return null;
+  const number = value.slice(0, -option.value.length).trim();
+  if (option.value === "по вкусу" ? number !== "" : !positiveAmount(number)) return null;
+  return {
+    label: number ? "Использовать " + number + " " + option.value : "Выбрать «по вкусу»",
+    apply() {
+      unit.value = option.value;
+      amount.value = number;
+      unit.dispatchEvent(new Event("change", { bubbles: true }));
+      unit.dispatchEvent(new Event("input", { bubbles: true }));
+      focusRecipeField(amount.disabled ? unit : amount);
+    }
+  };
+}
+
+function positiveAmount(text) {
+  const amount = parseAmount(text);
+  return Number.isFinite(amount) && amount > 0;
+}
+
+function recipeFormIssues() {
+  const issues = new Map();
+  function error(field, label, message, fix) {
+    if (!issues.has(field)) issues.set(field, { label, message, fix });
+  }
+  const title = el("formTitle");
+  const category = el("formCategory");
+  if (!title.value.trim()) error(title, "Название блюда", "Напишите, как называется блюдо. Например, «Сырники».");
+  if (!category.value.trim()) error(category, "Категория", "Выберите категорию из списка или напишите свою, например «Завтраки».");
+
+  const ingredients = [...el("formIngredients").rows];
+  if (!ingredients.length) error(el("addIngredientBtn"), "Ингредиенты", "Добавьте хотя бы один продукт.");
+  const any = ingredients.some(ingredientStarted);
+  ingredients.forEach((row, i) => {
+    if (!ingredientStarted(row) && (any || i > 0)) return;
+    const product = row.querySelector(".ing-product");
+    const amount = row.querySelector(".ing-amount");
+    const unit = row.querySelector(".ing-unit");
+    const name = product.value.trim();
+    const known = findProduct(name);
+    if (!name) {
+      error(product, "Продукт " + (i + 1), "Напишите название продукта, например «Морковь».");
+    } else if (!known || !Object.hasOwn(getUnitsForProduct(known), unit.value)) {
+      issues.set(product, { advice: true, message: !known
+        ? "Такого названия нет в базе. Рецепт можно сохранить, но калорийность будет неполной."
+        : "Для этой меры неизвестен вес. Для расчёта калорий выберите другую единицу." });
+    }
+    if (!amount.disabled && !positiveAmount(amount.value)) {
+      const label = "Количество " + (name ? "«" + name + "»" : "продукта " + (i + 1));
+      const fix = amountCorrection(amount, unit);
+      const message = fix ? "Можно перенести единицу в соседнее поле."
+        : amount.value.trim() ? "Нужно число больше нуля. Например, 200, 1,5 или 1/2."
+        : "Укажите количество или выберите «по вкусу» в поле «Единица».";
+      error(amount, label, message, fix);
+    }
+  });
+
+  el("formSteps").querySelectorAll(".step-row").forEach((row, i) => {
+    const text = row.querySelector(".step-text");
+    if (!text.value.trim() && (stepHasDetails(row) || recipeParts.has(row))) {
+      error(text, "Шаг " + (i + 1), "Добавьте действие для этого шага или уберите его параметры и фото.");
+    }
+  });
+  recipeParts.validate(error);
+  const servings = el("formServings");
+  const portions = servings.value.trim();
+  if (portions && (/^[-−]/.test(portions) || !(parseServings(portions) > 0))) {
+    error(servings, "Количество порций", "Введите число больше нуля, например 4, или оставьте поле пустым.");
+  }
+  const weight = el("formYield");
+  if (weight.value.trim() && !positiveAmount(weight.value)) {
+    error(weight, "Вес готового блюда", "Напишите только число граммов, например 850. Можно оставить поле пустым.");
+  }
+  const video = el("formVideo");
+  if (video.value.trim()) {
+    let valid = false;
+    try { valid = ["http:", "https:"].includes(new URL(extractVideoUrl(video.value)).protocol); } catch {}
+    if (!valid) error(video, "Видео блюда", "Вставьте полную ссылку, которая начинается с https://, или очистите поле.");
+  }
+  for (const field of el("recipeForm").elements) {
+    const step = field.closest(".step-row");
+    const prefix = step ? step.querySelector(".step-number").textContent + ". " : "";
+    if (field.type === "file" && field.dataset.loading) {
+      error(field, prefix + "Фото", "Подождите, пока загрузится фото.");
+    } else if (field.type === "url" && field.value) {
+      // Для встроенных изображений относительный путь допустим.
+      if (!/^(?:img\/[\w./-]+|data:image\/[^,]+,.+|https?:\/\/.+)$/i.test(field.value) ||
+          (field.validity.typeMismatch && !field.value.startsWith("img/"))) {
+        error(field, prefix + "Фото", "Вставьте полную ссылку на фото или выберите файл на устройстве.");
+      }
+    } else if (field.willValidate && !field.validity.valid) {
+      error(field, prefix + (field.getAttribute("aria-label") || field.placeholder || "Поле"), field.validationMessage);
+    }
+  }
+  return issues;
+}
+
+function validateRecipeForm(focusErrors = true) {
+  const form = el("recipeForm");
+  if (focusErrors) form.dataset.submitted = "1";
+  const issues = recipeFormIssues();
+  form.querySelectorAll("[data-feedback]").forEach(field => {
+    if (!issues.has(field)) clearRecipeFeedback(field);
+  });
+  const errors = [];
+  for (const [field, issue] of issues) {
+    if (form.dataset.submitted || field.dataset.visited) showRecipeFeedback(field, issue);
+    if (!issue.advice) errors.push([field, issue]);
+  }
+  if (!form.dataset.submitted) return !errors.length;
+
+  // Перестраиваем список, только когда изменился состав ошибок. Диктору
+  // не приходится перечитывать его после каждого нажатия клавиши.
+  const summary = el("recipeFormErrors");
+  const key = JSON.stringify(errors.map(([field, issue]) => [field.dataset.feedback, issue.label]));
+  if (form.dataset.issueList !== key) {
+    form.dataset.issueList = key;
+    summary.replaceChildren();
+    summary.classList.toggle("hidden", !errors.length);
+    if (errors.length) {
+      const heading = document.createElement("p");
+      heading.id = "recipeErrorsTitle";
+      heading.textContent = "Рецепт пока не сохранён. Нажмите на поле, чтобы исправить.";
+      summary.appendChild(heading);
+      errors.forEach(([field, issue]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = issue.label;
+        button.addEventListener("click", () => focusRecipeField(field));
+        summary.appendChild(button);
+      });
+    }
+  }
+  if (focusErrors && errors.length) {
+    summary.focus({ preventScroll: true });
+    summary.scrollIntoView({ block: "start" });
+  }
+  return !errors.length;
+}
+
 function handleRecipeSubmit(e) {
   e.preventDefault();
+  el("formIngredients").querySelectorAll(".ing-product").forEach(normalizeProductField);
+  if (!validateRecipeForm() || !recipeParts.reviewRemainder()) return;
 
   const id = el("recipeId").value;
   const data = {
@@ -1253,20 +1780,28 @@ function handleRecipeSubmit(e) {
 
   const idx = id ? recipes.findIndex(r => r.id === id) : -1;
   data.updatedAt = new Date().toISOString();
+  const next = [...recipes];
+  let savedId;
   if (idx !== -1) {
-    recipes[idx] = { ...recipes[idx], ...data };
+    next[idx] = withIngredientVersion(recipes[idx], { ...recipes[idx], ...data });
     if (el("importReviewConfirmed")?.checked) {
-      recipes[idx].nutritionReview = { ...recipes[idx].nutritionReview, status: "reviewed" };
+      next[idx].nutritionReview = { ...recipes[idx].nutritionReview, status: "reviewed" };
     }
-    selectedId = id;
+    savedId = id;
   } else {
-    const newRecipe = { id: "r-" + Date.now(), createdBy: currentMemberId(), ...data };
-    recipes.push(newRecipe);
-    selectedId = newRecipe.id;
+    const newRecipe = { id: newId("r"), createdBy: currentMemberId(), ...data };
+    next.push(newRecipe);
+    savedId = newRecipe.id;
   }
 
-  saveRecipes(recipes);
+  if (!saveRecipes(next)) return;
+  recipes = next;
+  selectedId = savedId;
+  searchQuery = "";
+  el("searchInput").value = "";
+  resetRecipeFilters(false);
   closeRecipeModal();
   render();
+  document.querySelector(".content").scrollTop = 0;
   openMobileDetail();
 }

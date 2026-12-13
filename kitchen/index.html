@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Моя кухня · Демо</title>
+<style>
+:root{--ink:#30261f;--muted:#6d5e51;--paper:#fff;--line:#e4d9ce;--accent:#9f4318;--green:#305839;--tint:#f5eee6;font:100%/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;background:#fdfbf8;color:var(--ink);-webkit-text-size-adjust:100%}
+:root.large{font-size:125%}
+*{box-sizing:border-box;min-width:0}
+body,figure,h1,h2,h3,p{margin:0}
+body{overflow-wrap:anywhere}
+button,input,textarea,select{max-width:100%;font:inherit;color:inherit;min-height:48px;border:1px solid #ad9c8b;background:var(--paper);border-radius:.7rem;padding:.7rem .95rem}
+button,label,summary{touch-action:manipulation;cursor:pointer}
+button{color:var(--accent);line-height:1.28;font-weight:650}
+button:disabled{opacity:.55}
+input,textarea{width:100%;font-size:1.12rem}
+input::placeholder,textarea::placeholder{color:#716459}
+:focus-visible{outline:3px solid #206389;outline-offset:3px}
+main:focus{outline:none}
+.wrap{width:min(69rem,calc(100% - 3rem));margin:auto}
+header{background:#fff;border-bottom:1px solid var(--line)}
+header .wrap,.bar,nav,button.home,.counter,.line,.acts,.top,.ends,.scale,.day,.day-btn{display:flex;align-items:center;gap:.8rem}
+header .wrap,.bar,.top,.ends,.day,.day-btn{justify-content:space-between}
+.bar{padding:.75rem 0;gap:1.4rem}
+.bar:has(small){gap:.5rem}
+.bar small{margin:0 auto 0 0;font-weight:600;font-size:.88rem}
+footer a{color:var(--accent);display:inline-block;padding:.65rem 0}
+@media(max-width:430px){
+  .bar:has(small) button.home{font-size:1.27rem;gap:.45rem}
+  .bar:has(small) svg{width:24px}
+}
+@media(max-width:365px){.bar:has(small) svg{display:none}}
+button.home{font:700 1.65rem Georgia,serif;color:var(--ink);gap:.65rem}
+button.home svg{color:var(--accent)}
+button.home,nav button,.link,.row,.day-btn{background:transparent;border:none;padding:.3rem 0}
+nav{gap:1.4rem}
+nav button{color:var(--muted);font-size:1.1rem;position:relative}
+nav [aria-current]{color:var(--accent)}
+nav [aria-current]::after{content:"";position:absolute;inset:auto 0 0;height:3px;background:var(--accent)}
+main.wrap{padding:2.6rem 0}
+.columns{display:grid;grid-template-columns:1.22fr 1fr;gap:clamp(2rem,6vw,5.75rem);align-items:start}
+.columns.equal{grid-template-columns:1fr 1fr}
+.single{max-width:36rem;margin:0 auto}
+.photo{aspect-ratio:1.95;overflow:hidden;border-radius:1rem;margin-bottom:1.5rem}
+.photo img,.row img{display:block;width:100%;height:100%;object-fit:cover}
+.feature .photo{aspect-ratio:1.63}
+h1,h2{font-family:Georgia,"Times New Roman",serif;line-height:1.1;text-wrap:balance;letter-spacing:-.02em}
+h1{font-size:2.8rem;margin-bottom:1rem}
+h2{font-size:1.85rem;margin-bottom:1.25rem}
+p{font-size:1.15rem;margin-bottom:1rem}
+.hint,small,footer{font-size:1rem;color:var(--muted)}
+small{display:block;margin-top:.25rem;font-weight:400}
+.tag{color:var(--green);font-weight:650;font-size:1.05rem;margin-bottom:.6rem}
+.primary{color:white;background:var(--accent);border-color:transparent;font-size:1.1rem;min-height:52px;padding:.7rem 1.4rem}
+.library h2:not(:first-child){margin-top:2rem}
+.row{width:100%;display:grid;grid-template-columns:5rem 1fr 1.3rem;gap:1rem;align-items:center;text-align:left;border-bottom:1px solid var(--line);border-radius:0;padding:1rem 0;color:var(--ink);font-size:1.13rem}
+.row img{height:4.7rem;border-radius:.7rem}
+.row i{font:1.65rem Georgia;color:var(--accent)}
+.line,.day{border-bottom:1px solid var(--line);padding:.75rem 0}
+.line span{flex:1}
+.line b,.counter strong,#time{font-variant-numeric:tabular-nums}
+.line input{width:1.6rem;height:1.6rem;min-height:0;accent-color:var(--green);margin:0;flex-shrink:0}
+.line:has(:checked){color:var(--green);background:#eff4ed}
+.counter{margin:.8rem 0;font-size:1.15rem}
+.counter span{margin-right:auto}
+.counter button{width:3.3rem;font-size:1.25rem}
+summary,.link{text-decoration:underline;text-underline-offset:.2em;color:var(--accent);font-weight:650}
+summary{padding:1rem 0;min-height:48px}
+li{margin-bottom:.75rem}
+.acts,.top,.picks{flex-wrap:wrap}
+.acts{margin-bottom:1.25rem}
+.top{margin-bottom:1.5rem}
+.top span{margin-left:auto}
+.picks{display:flex;gap:.55rem}
+[aria-pressed=true]:not([data-do=font]){color:white;background:var(--green);border-color:var(--green)}
+.day-btn{flex:1;text-align:left;justify-content:flex-start}
+.day-btn b{flex-basis:6.5rem;color:var(--ink);flex-shrink:0}
+.day .link{font-weight:500}
+progress{accent-color:var(--green);width:100%;height:.65rem}
+.big{font-size:1.42rem}
+.bottom{position:sticky;bottom:0;background:#fdfbf8;padding-block:1rem;border-top:1px solid var(--line);margin:2rem 0 0}
+.bottom .primary{flex:1}
+fieldset{padding:0;margin:1.4rem 0;border:none}
+legend{font-size:1.3rem;font-weight:650;padding:0 0 .45rem}
+.scale button{flex:1;font-size:1.15rem}
+.ends{color:var(--muted);padding-top:.4rem}
+textarea{margin:.4rem 0 1rem}
+footer.wrap{padding:1.25rem 0 2rem;border-top:1px solid var(--line)}
+.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+@media(hover:hover){button:hover:not(:disabled,:is([aria-pressed=true])){background:var(--tint)}button.primary:hover{background:#80320d!important}}
+@media(max-width:850px){
+  header .wrap{display:block}
+  .bar{padding:.5rem 0}
+  nav{justify-content:space-between;gap:.6rem}
+  nav button{font-size:1rem;align-self:stretch}
+  .wrap{width:min(calc(100% - 2rem),39rem)}
+  main.wrap{padding:1.25rem 0}
+  .columns,.columns.equal{grid-template-columns:100%;gap:1.6rem}
+  h1{font-size:2.1rem}
+  h2{font-size:1.62rem;margin-bottom:.85rem}
+  .feature .photo,.photo{aspect-ratio:2.1;margin-bottom:1.05rem}
+  .feature .primary,.acts>.primary{width:100%}
+  .row{grid-template-columns:4.15rem 1fr .8rem;gap:.8rem}
+  .row img{height:4.1rem}
+  .day{gap:.5rem;flex-wrap:wrap}
+  .day-btn{flex-basis:65%;flex-wrap:wrap;gap:.3rem}
+  .day-btn span{flex:1 1 8rem}
+  .scale{gap:.45rem}
+  .scale button{padding:.4rem}
+  .top{gap:.4rem}
+  .top span{margin:0}
+  .bottom{flex-wrap:nowrap;margin-top:1rem;gap:.45rem}
+  .bottom button{padding:.6rem}
+  .picks{gap:.4rem}
+  .pick{padding:.6rem}
+}
+@media (max-width:850px) and (orientation:landscape) {
+  header .wrap{display:flex;gap:1rem}
+  .bar{gap:.65rem}
+  button.home{font-size:1.2rem}
+  button.home svg{display:none}
+  .wrap{max-width:none;width:calc(100% - 2rem)}
+  .columns,.columns.equal{grid-template-columns:1fr 1fr;gap:1.1rem}
+  h1{font-size:1.6rem}
+  .big{font-size:1.2rem}
+  .top{margin:0 0 .4rem}
+  .bottom{position:static}
+}
+@media(max-width:390px){.large .day .link{font-size:1rem}.large .picks .pick{padding:.5rem}.large nav{gap:.35rem}}
+
+
+.shortcut{display:none}
+button[data-do="font"]{flex-shrink:0;white-space:nowrap}
+nav button{overflow-wrap:normal;min-width:min-content}
+@media(max-width:850px) and (orientation:portrait){
+  .shortcut{display:block}
+  .shortcut .row{padding-block:.55rem;border-block:1px solid var(--line)}
+  .shortcut .link{margin-bottom:.55rem}
+  main:has(#find:focus) .feature, main:has(#find:not(:placeholder-shown)) .feature{display:none}
+  .library:has(#find:focus) h2:first-child{display:none}
+  #find{scroll-margin-top:6px}
+}
+@media(max-width:365px) {
+  .large button.home{font-size:1.26rem}
+  .large .bar{gap:.4rem}
+  .large nav button{font-size:.9rem}
+  .large button.home svg{width:26px}
+}
+@media (max-height:240px){
+  body:has(#find:focus) header, .library:has(#find:focus) h2{display:none}
+  main.wrap:has(#find:focus){padding-top:.25rem}
+  .row{padding-block:.35rem}
+}
+
+/* На низком экране не прячем продолжение готовки под фотографией. */
+@media(max-height:440px) and (orientation:landscape) {
+  .feature:has([data-do="resume"]) .photo { display:none }
+  main.wrap[data-view="home"] { padding-top:.7rem }
+  .feature .intro :is(h1,p) { margin-bottom:.45rem }
+  .feature .intro button { padding-block:.5rem }
+}
+
+</style></head>
+<body>
+<header><div class="wrap"><div class="bar">
+<button class="home" data-do="home"><svg viewBox="0 0 36 36" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M18 9Q11 4 3 6V28Q11 26 18 31Q25 26 33 28V6Q25 4 18 9V31M8 13l6 1M8 18l6 1M23 14l5-1M23 19l5-1"/></svg>Моя кухня</button><small>Демо</small>
+<button data-do="font" aria-label="Увеличить шрифт" aria-pressed="false">А+</button></div>
+<nav aria-label="Сценарии"></nav></div></header>
+<main class="wrap" tabindex="-1"></main>
+<footer class="wrap"><a href="../">Открыть книгу рецептов</a><br>Пробная книга из шести блюд. Пример заполнен вымышленными данными. Изменения действуют до перезагрузки.</footer>
+<div id="status" role="status" class="sr"></div>
+<script id="data" type="application/json">{"ids":["seed-4","seed-3","seed-2","seed-1","seed-8","seed-6"],"uses":[[0,1,3,4,5],[2],[2],[6],[7]],"parts":{"1":50,"2":10},"steps":["Подготовить творог","Замесить тесто","Слепить сырники","Обжарить сырники","Подать к столу"],"stock":["Яйцо куриное","Творог 5%","Мука пшеничная в/с","Сахар","Соль","Растительное масло"],"days":["Сегодня","Завтра","День 3","День 4","День 5","День 6","День 7"],"modes":["Сейчас","Что есть дома","На неделю"],"recipes":[{"id":"seed-4","title":"Сырники из творога","category":"Завтраки","servings":3,"time":"25 мин","steps":["Творог размять вилкой, добавить яйцо, сахар, ванильный сахар и соль.","Всыпать муку и вымесить мягкое тесто. Если липнет — добавить ещё немного муки.","Сформировать шайбочки толщиной около 1,5 см, обвалять в муке.","Жарить на среднем огне по 3–4 минуты с каждой стороны до румяной корочки.","Подавать со сметаной."],"ingredients":[{"product":"Творог 5%","amount":400,"unit":"г"},{"product":"Яйцо куриное","amount":1,"unit":"шт"},{"product":"Мука пшеничная в/с","amount":60,"unit":"г"},{"product":"Сахар","amount":2,"unit":"ст.л."},{"product":"Ванильный сахар","amount":1,"unit":"пакетик"},{"product":"Соль","amount":1,"unit":"щепотка"},{"product":"Растительное масло","amount":2,"unit":"ст.л."},{"product":"Сметана 20%","amount":60,"unit":"г"}],"image":"../img/seed-4-syrniki.jpg"},{"id":"seed-3","title":"Омлет с помидорами и сыром","category":"Завтраки","servings":2,"time":"15 мин","steps":["Помидор нарезать дольками, сыр натереть, зелёный лук мелко порубить.","Яйца взбить вилкой с молоком, солью и перцем — до однородности, но без пены.","Растопить масло на сковороде, обжарить помидоры 1–2 минуты.","Влить яичную смесь, готовить на слабом огне под крышкой 5–6 минут.","Посыпать сыром и зелёным луком, накрыть крышкой и выключить огонь на минуту."],"ingredients":[{"product":"Яйцо куриное","amount":4,"unit":"шт"},{"product":"Молоко 2.5%","amount":60,"unit":"мл"},{"product":"Помидор","amount":1,"unit":"шт"},{"product":"Сыр твёрдый","amount":50,"unit":"г"},{"product":"Масло сливочное","amount":15,"unit":"г"},{"product":"Лук зелёный","amount":15,"unit":"г"},{"product":"Соль","amount":2,"unit":"щепотка"},{"product":"Перец чёрный молотый","amount":1,"unit":"щепотка"}],"image":"../img/seed-3-omelet.jpg"},{"id":"seed-2","title":"Овсяная каша с бананом и мёдом","category":"Завтраки","servings":2,"time":"15 мин","steps":["Довести молоко до кипения на среднем огне, посолить.","Всыпать хлопья, убавить огонь и варить 5 минут, регулярно помешивая.","Снять с огня, добавить сливочное масло и дать постоять под крышкой 3 минуты.","Разложить по тарелкам, сверху уложить банан кружками и полить мёдом."],"ingredients":[{"product":"Овсяные хлопья","amount":90,"unit":"г"},{"product":"Молоко 2.5%","amount":400,"unit":"мл"},{"product":"Банан","amount":1,"unit":"шт"},{"product":"Мёд","amount":1,"unit":"ст.л."},{"product":"Масло сливочное","amount":10,"unit":"г"},{"product":"Соль","amount":1,"unit":"щепотка"}],"image":"../img/seed-2-oatmeal.jpg"},{"id":"seed-1","title":"Оладьи на кефире","category":"Завтраки","servings":4,"time":"25 мин","steps":["Смешать кефир с яйцами и сахаром.","Добавить соду, дать постоять 5 минут.","Всыпать муку и соль, перемешать до однородности.","Жарить на среднем огне с двух сторон до золотистого цвета."],"ingredients":[{"product":"Кефир 1%","amount":500,"unit":"мл"},{"product":"Яйцо куриное","amount":2,"unit":"шт"},{"product":"Мука пшеничная в/с","amount":300,"unit":"г"},{"product":"Сахар","amount":2,"unit":"ст.л."},{"product":"Сода пищевая","amount":1,"unit":"ч.л."},{"product":"Соль","amount":1,"unit":"щепотка"},{"product":"Растительное масло","amount":3,"unit":"ст.л."}],"image":"../img/seed-1-oladyi.jpg"},{"id":"seed-8","title":"Салат из свежих овощей","category":"Салаты","servings":4,"time":"15 мин","steps":["Помидоры и огурцы нарезать крупными дольками, перец — соломкой.","Лук нарезать тонкими полукольцами и на 5 минут залить холодной водой, чтобы ушла резкость.","Всё соединить, посолить, поперчить, добавить рубленый укроп.","Заправить оливковым маслом и перемешать перед самой подачей — иначе овощи дадут сок."],"ingredients":[{"product":"Помидор","amount":3,"unit":"шт"},{"product":"Огурец","amount":2,"unit":"шт"},{"product":"Перец болгарский","amount":1,"unit":"шт"},{"product":"Лук репчатый","amount":0.5,"unit":"шт"},{"product":"Оливковое масло","amount":3,"unit":"ст.л."},{"product":"Укроп","amount":0.5,"unit":"пучок"},{"product":"Соль","amount":0.5,"unit":"ч.л."},{"product":"Перец чёрный молотый","amount":1,"unit":"щепотка"}],"image":"../img/seed-8-vegetable-salad.jpg"},{"id":"seed-6","title":"Куриный суп с лапшой","category":"Супы","servings":4,"time":"50 мин","steps":["Курицу залить холодной водой, довести до кипения, снять пену, варить 30 минут с целой луковицей.","Луковицу вынуть и выбросить. Мясо достать, отделить от костей и нарезать.","В бульон заложить картофель кубиками и морковь кружками, варить 10 минут.","Добавить лапшу и мясо, варить ещё 7 минут до готовности макарон.","Посолить, поперчить, положить лавровый лист. Снять с огня, добавить рубленую петрушку."],"ingredients":[{"product":"Курица (бедро)","amount":400,"unit":"г"},{"product":"Вода","amount":2,"unit":"л"},{"product":"Макароны (сухие)","amount":100,"unit":"г"},{"product":"Картофель","amount":2,"unit":"шт"},{"product":"Морковь","amount":1,"unit":"шт"},{"product":"Лук репчатый","amount":1,"unit":"шт"},{"product":"Лавровый лист","amount":1,"unit":"шт"},{"product":"Петрушка","amount":0.5,"unit":"пучок"},{"product":"Соль","amount":1.5,"unit":"ч.л."},{"product":"Перец чёрный молотый","amount":1,"unit":"щепотка"}],"image":"../img/seed-6-chicken-soup.jpg"}]}</script><script>
+"use strict";
+const $=s=>document.querySelector(s), main=$("main"), nav=$("nav");
+const D=JSON.parse($("#data").textContent), book=D.recipes;
+const e=s=>String(s??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const button=(action,label,id="",cls="")=>`<button data-do="${action}" data-id="${e(id)}" class="${cls}">${label}</button>`;
+const primary=(a,t,id)=>button(a,t,id,"primary");
+const recipeTitle=i=>e(book[i].title);
+const num=n=>n.toLocaleString("ru-RU",{maximumFractionDigits:2});
+const picture=i=>`<img alt="${recipeTitle(i)}" src="${book[i].image}">`;
+const hint=val=>`<p class="hint">${val}</p>`;
+const quantity=(n,u)=>`${num(n)} ${u}`;
+const stock=new Set(D.stock), allProducts=[...new Set(book.flatMap(r=>r.ingredients.map(i=>i.product)))];
+const now = new Date();
+D.days = D.days.map((label,k)=>{
+  if(k<2)return label;
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate()+k);
+  return date.toLocaleDateString("ru-RU",{weekday:"short",day:"numeric",month:"short"});
+});
+const plans=[{i:0,n:3},null,{i:5,n:4},null,null,null,null], bought=new Map();
+const log=new Map(), portions=book.map(r=>r.servings);
+let view="home", mode=0, selected=0, day=1, query="", from="home", result={};
+let active={i:0,n:3,k:1,checked:new Set(),elapsed:240000,at:null};
+const missing=i=>book[i].ingredients.filter(row=>!stock.has(row.product));
+const amount=(r,ing,n)=>quantity(ing.amount*n/r.servings,ing.unit);
+const status=t=>{$("#status").textContent=t;};
+function entry(i,description,action="recipe") {
+  return button(action,`${picture(i)}<span><strong>${recipeTitle(i)}</strong><small>${e(description)}</small></span><i aria-hidden="true">›</i>`,i,"row");
+}
+function search() {
+  const q=query.toLowerCase().trim().replaceAll("ё","е");
+  const results=book.map((r,i)=>i).filter(i=>[book[i].title,...book[i].ingredients.map(p=>p.product)].join(" ").toLowerCase().replaceAll("ё","е").includes(q));
+  return results.length?results.map(i=>entry(i,book[i].category+" · "+book[i].time)).join(""):`<p>Ничего не нашли. Попробуйте другое название или продукт.</p>${button("clear","Очистить поиск")}`;
+}
+function home() {
+  const i=active?.i??0;
+  const last=[...log.keys()].at(-1);
+  return `<div class="columns"><section class="feature"><div class="photo">${picture(i)}</div>
+    <div class="intro"><p class="tag">${active?`В процессе · Шаг ${active.k+1} из ${book[i].steps.length}`:"На завтрак"}</p>
+    <h1>${recipeTitle(i)}</h1>
+    <p>${active?(i===0?e(D.steps[active.k]):e(book[i].steps[active.k])):"Творог, яйцо и немного муки."}</p>
+    ${active?primary("resume","Продолжить готовку"):primary("recipe","Открыть рецепт",i)}</div></section>
+    <section class="library"><h2>Что приготовить?</h2>
+      <label class="sr" for="find">Поиск по названию или продукту</label>
+      <input id="find" type="search" value="${e(query)}" placeholder="Найти блюдо или продукт">
+      <div id="matches" aria-live="polite">${search()}</div>
+      ${last===undefined?"":`<h2>В прошлый раз</h2>${entry(last,log.get(last).note||"Запись в дневнике")}`}
+    </section></div>`;
+}
+function pantry() {
+  const sorted=book.map((_,i)=>i).sort((a,b)=>missing(a).length-missing(b).length);
+  const best=sorted[0], left=missing(best);
+  const picks=(list)=>list.map(name=>`<button class="pick" data-do="stock" data-id="${e(name)}" aria-pressed="${stock.has(name)}">${stock.has(name)?"✓ ":"○ "}${e(name)}</button>`).join("");
+  const names=[...new Set([...D.stock,...book[0].ingredients.map(x=>x.product)])];
+  return `<div class="columns equal"><section><h1>Что есть дома?</h1>
+    <p>Отметьте то, что есть дома. Подберём блюдо и покажем, чего не хватает.</p>
+    <div class="shortcut">${entry(best,left.length?"Купить · "+left.slice(0,2).map(p=>p.product).join(", ")+(left.length>2?" и ещё "+(left.length-2):""):"Все продукты есть")}${button("jump","Все подходящие блюда","","link")}</div>
+    <div class="picks">${picks(names)}</div><details id="other"><summary>Ещё продукты</summary><div class="picks">${picks(allProducts.filter(n=>!names.includes(n)))}</div></details>
+    ${button("empty","Снять отметки","","link")}${hint("Сверьте количество в рецепте. Здесь учитываются только названия.")}</section>
+    <section id="target" tabindex="-1"><h2>Подходящие блюда</h2>${sorted.map(i=>{
+      const list=missing(i);
+      return entry(i,list.length?`Не хватает ${list.length} из ${book[i].ingredients.length} · ${list.slice(0,2).map(x=>x.product).join(", ")}${list.length>2?"…":""}`:"Все продукты есть · "+book[i].time);
+    }).join("")}</section></div>`;
+}
+function counter() {
+  return `<div class="counter"><span>Порций</span>${button("less","−")}<strong>${portions[selected]}</strong>${button("more","+")}</div>`;
+}
+function detail() {
+  const i=selected,r=book[i], last=log.get(i);
+  return `${button("back","‹ Назад","","link")}<div class="columns"><section>
+    <div class="photo">${picture(i)}</div><h1>${recipeTitle(i)}</h1>
+    <p>${e(r.category)} · ${e(r.time)}</p>${last?`<h3>В прошлый раз</h3>${last.taste?`Вкус ${last.taste}/5 `:""}${last.juice?`Сочность ${last.juice}/5`:""}<p>${e(last.note)}</p>`:""}
+    <div class="acts">${active&&active.i===i?primary("resume","Продолжить готовку"):primary("start","Начать готовить")}${button("choose-day","Запланировать")}</div>
+    ${active&&active.i===i?hint("Идёт готовка, порций — "+active.n+". Новое количество учтём при планировании."):""}
+    </section><section><h2>Ингредиенты</h2>${counter()}
+    ${r.ingredients.map(p=>`<div class="line"><span>${e(p.product)}${mode===1?`<small>${stock.has(p.product)?"Есть дома":"Нужно купить"}</small>`:""}</span><b>${amount(r,p,portions[i])}</b></div>`).join("")}
+    <details><summary>Все шаги</summary><ol>${r.steps.map(t=>`<li>${e(t)}</li>`).join("")}</ol></details>
+    </section></div>`;
+}
+function week(choose=false) {
+  const filled=plans.filter(Boolean).length;
+  return `${choose?button("back","‹ К рецепту","","link"):""}<div class="columns equal"><section><h1>${choose?"На какой день?":"Меню на неделю"}</h1>
+    <p>${choose?recipeTitle(selected)+" · Порций "+portions[selected]:"Выберите одно главное блюдо на день. Список покупок пересчитается сам."}</p>
+    ${!choose&&filled?button("jump","Перейти к покупкам","","shortcut link"):""}
+    ${D.days.map((name,k)=>{
+      const p=plans[k];
+      return `<div class="day">${button(choose?"put":"select-day",`<b>${name}</b><span>${p?recipeTitle(p.i)+`<small>Порций ${p.n}</small>`:"Выбрать блюдо"}</span>`,k,"day-btn")}
+        ${!choose&&p?button("remove","Убрать",k,"link"):""}</div>`;
+    }).join("")}
+    </section><section id="target" tabindex="-1">${choose?`<div class="photo">${picture(selected)}</div>`:`<h2>Покупки</h2>
+      ${filled?shopping():"<p>Добавьте первое блюдо. Все продукты появятся здесь.</p>"}`}</section></div>`;
+}
+function shopping() {
+  const needs=new Map();
+  for(const plan of plans.filter(Boolean)) {
+    const r=book[plan.i];
+    for(const item of r.ingredients) {
+      const key=item.product+" · "+item.unit;
+      const row=needs.get(key)||{...item,amount:0};
+      row.amount+=item.amount*plan.n/r.servings;
+      needs.set(key,row);
+    }
+  }
+  const lines=[...needs].filter(([,p])=>!stock.has(p.product));
+  const owned=[...needs].filter(([,p])=>stock.has(p.product));
+  const check=([key,p])=>bought.get(key)>=p.amount;
+  const rest=lines.filter(x=>!check(x)).length;
+  return `<p id="count">${rest?"Осталось купить · "+rest:"Всё есть"}</p>`+
+    lines.map(([key,p])=>`<label class="line"><input type="checkbox" data-buy="${e(key)}" data-qty="${p.amount}" ${check([key,p])?"checked":""}>
+    <span>${e(p.product)}</span><b>${quantity(p.amount,p.unit)}</b></label>`).join("")+
+    `<details><summary>Есть дома · ${owned.length}</summary>${owned.map(([,p])=>`<div class="line"><span>${e(p.product)}</span><b>${quantity(p.amount,p.unit)}</b></div>`).join("")}
+    ${button("mode","Проверить запасы",1,"link")}</details>`;
+}
+function selectDay() {
+  return `${button("week","‹ К меню","","link")}<div class="single"><h1>${D.days[day]}</h1>
+    <p>Выберите блюдо, затем укажите число порций.</p>${book.map((r,i)=>entry(i,r.time,"pick-day")).join("")}</div>`;
+}
+function serving() {
+  return `<div class="single">${button("select-day","‹ Выбрать другое блюдо",day,"link")}
+    <div class="photo">${picture(selected)}</div><h1>${recipeTitle(selected)}</h1>${counter()}${primary("put","Добавить в меню",day)}</div>`;
+}
+
+
+const format=ms=>`${Math.floor(ms/60000)}:${String(Math.floor(ms/1000)%60).padStart(2,"0")}`;
+function clock() {
+  if(!active?.at)return;
+  const now=Date.now();
+  active.elapsed+=Math.max(0,now-active.at);
+  active.at=now;
+  if($("#time"))$("#time").textContent=format(active.elapsed);
+}
+function pause() {
+  if(active){clock();active.at=null;}
+}
+function cook() {
+  const {i,k,n}=active,r=book[i];
+  const items=i===0?D.uses[k]:r.ingredients.map((_,j)=>j);
+  return `<div class="top">${button("home","‹ На главную","","link")}<span>Всего <b id="time">${format(active.elapsed)}</b></span>${button("pause",active.at?"Пауза":"Продолжить")}</div>
+    <div class="columns"><section><p class="tag">${recipeTitle(i)} · Шаг ${k+1} из ${r.steps.length}</p>
+    <h1>${i===0?e(D.steps[k]):"Шаг "+(k+1)}</h1><p class="big">${e(r.steps[k])}</p>
+    <progress max="${r.steps.length}" value="${k+1}"></progress></section>
+    <section><h2>${i===0?"На этом шаге":"На всё блюдо"}</h2>
+    ${items.map(j=>{
+      const p=r.ingredients[j],key=(i===0?k:"all")+"-"+j;
+      const val=i===0&&j===2?D.parts[k]:p.amount;
+      return `<label class="line"><input type="checkbox" data-use="${key}" ${active.checked.has(key)?"checked":""}>
+        <span>${e(p.product)}</span><b>${quantity(val*n/r.servings,p.unit)}</b></label>`;
+    }).join("")}</section></div>
+    <div class="acts bottom">${k?button("prev","Назад"):""}${primary("next",k===r.steps.length-1?"Блюдо готово":"Следующий шаг")}</div>`;
+}
+function rate() {
+  return `<div class="single">${button("resume","‹ Вернуться к блюду","","link")}
+    <h1>Как получилось?</h1><p>${recipeTitle(active.i)} · ${format(active.elapsed)}</p>
+    ${[["taste","Вкус","Не понравилось","Очень вкусно"],["juice","Сочность","Сухо","Очень сочно"]].map(([key,title,a,b])=>
+      `<fieldset><legend>${title}</legend><div class="scale">${[1,2,3,4,5].map(x=>`<button data-do="rate" data-id="${key}" data-score="${x}" aria-pressed="${result[key]===x}">${x}</button>`).join("")}</div><div class="ends"><span>${a}</span><span>${b}</span></div></fieldset>`).join("")}
+    <label>Что учесть в следующий раз?<textarea id="note" rows="3" placeholder="Например, чуть меньше муки">${e(result.note)}</textarea></label>
+    ${primary("save","Записать в дневник")}</div>`;
+}
+function show(next=view,reset=true) {
+  view=next;
+  if(next!=="cook"&&active?.at)pause();
+  nav.innerHTML=D.modes.map((l,i)=>`<button data-do="mode" data-id="${i}" ${i===mode?'aria-current="page"':""}>${l}</button>`).join("");
+  main.innerHTML=({home,pantry,week,detail,selectDay,serving,choose:()=>week(true),cook,rate})[view]();
+  main.dataset.view=view;
+  if(["serving","detail"].includes(view)) {
+    for(const [cmd,label] of [["less","Уменьшить число порций"],["more","Увеличить число порций"]]){
+      const b=$(`[data-do=${cmd}]`);
+      b.setAttribute("aria-label",label);
+      b.disabled=portions[selected]===(cmd==="less"?1:24);
+    }
+  }
+  if(reset){window.scrollTo(0,0);main.focus({preventScroll:true});}
+}
+function switchMode(i) {
+  mode=i;query="";
+  show(["home","pantry","week"][mode]);
+}
+document.addEventListener("focusin",({target})=>{if(target.id==="find") requestAnimationFrame(()=>target.scrollIntoView({block:"start"}));});
+document.addEventListener("input",({target})=>{
+  if(target.id==="find"){query=target.value;$("#matches").innerHTML=search();}
+  if(target.id==="note")result.note=target.value;
+});
+document.addEventListener("change",({target:t})=>{
+  if(t.dataset.use) {
+    if(t.checked)active.checked.add(t.dataset.use);else active.checked.delete(t.dataset.use);
+  }
+  if(t.dataset.buy) {
+    if(t.checked)bought.set(t.dataset.buy,Number(t.dataset.qty));else bought.delete(t.dataset.buy);
+    const count=document.querySelectorAll("[data-buy]:not(:checked)").length;
+    $("#count").textContent=count?"Осталось купить · "+count:"Всё есть";
+    status($("#count").textContent);
+  }
+});
+document.addEventListener("click",event=>{
+  const b=event.target.closest("[data-do]");
+  if(!b)return;
+  const {do:cmd,id,score}=b.dataset,i=Number(id);
+  switch(cmd){
+    case "font":{
+      const large=document.documentElement.classList.toggle("large");
+      b.textContent=large?"А−":"А+";b.setAttribute("aria-pressed",large);
+      b.setAttribute("aria-label",large?"Обычный размер шрифта":"Увеличить шрифт");break;
+    }
+    case "home": switchMode(0);break;
+    case "mode": switchMode(i);break;
+    case "recipe": from=view;selected=i;show("detail");break;
+    case "back": show(view==="choose"?"detail":from);break;
+    case "jump": $("#target").focus();$("#target").scrollIntoView({block:"start"});break;
+    case "clear": query="";show("home");$("#find").focus();break;
+    case "stock":case "empty":{
+      const more=$("#other").open;
+      if(cmd==="empty")stock.clear();else if(stock.has(id))stock.delete(id);else stock.add(id);
+      show("pantry",false);$("#other").open=more;
+      const target=[...main.querySelectorAll("button")].find(btn=>btn.dataset.do===cmd&&btn.dataset.id===id);
+      target?.focus({preventScroll:true});status("Обновлён список подходящих блюд");break;
+    }
+    case "less":case "more":
+      portions[selected]=Math.max(1,Math.min(24,portions[selected]+(cmd==="less"?-1:1)));
+      show(view,false);$(`[data-do=${cmd}]`).focus({preventScroll:true});status("Порций "+portions[selected]);break;
+    case "choose-day": show("choose");break;
+    case "week":switchMode(2);break;
+    case "select-day":day=i;show("selectDay");break;
+    case "pick-day":selected=i;show("serving");break;
+    case "put":
+      if(plans[i]&&plans[i].i!==selected&&!confirm("Заменить блюдо в меню?"))return;
+      plans[i]={i:selected,n:portions[selected]};
+      switchMode(2);status("Блюдо в меню. Покупки пересчитаны.");break;
+    case "remove":plans[i]=null;show("week",false);status("Блюдо убрано");break;
+    case "start":
+      if(active&&!confirm("Завершить текущую готовку без записи результата и начать другую?"))return;
+      active={i:selected,n:portions[selected],k:0,checked:new Set(),elapsed:0,at:Date.now()};
+      result={};show("cook");break;
+    case "resume":active.at=Date.now();show("cook");break;
+    case "pause":if(active.at)pause();else active.at=Date.now();show("cook",false);break;
+    case "next":if(active.k+1===book[active.i].steps.length)show("rate");else {active.k++;show("cook");}break;
+    case "prev":active.k--;show("cook");break;
+    case "rate":result[id]=result[id]===Number(score)?null:Number(score);
+      b.closest(".scale").querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",Number(x.dataset.score)===result[id]));break;
+    case "save":
+      selected=active.i;log.delete(selected);log.set(selected,result);result={};active=null;mode=0;from="home";show("detail");status("Результат сохранён до перезагрузки.");break;
+  }
+});
+setInterval(clock,1000);
+switchMode(({pantry:1,week:2})[location.hash.slice(1)]||0);
+
+</script></body></html>

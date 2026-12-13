@@ -16,7 +16,12 @@ let timerTick = null;
 let audioCtx = null;
 
 function loadTimers() {
-  try { timers = JSON.parse(localStorage.getItem(TIMERS_KEY) || "[]"); } catch { timers = []; }
+  try {
+    const saved = JSON.parse(localStorage.getItem(TIMERS_KEY) || "[]");
+    timers = Array.isArray(saved) ? saved.filter(t => t && typeof t.id === "string" && /^tm-[\w-]+$/.test(t.id)
+      && typeof t.label === "string" && Number.isFinite(t.endsAt) && t.total > 0 && Number.isFinite(t.total)
+      && (t.pausedLeft === null || (Number.isFinite(t.pausedLeft) && t.pausedLeft >= 0))) : [];
+  } catch { timers = []; }
 }
 
 function saveTimers() {
@@ -32,6 +37,8 @@ function initTimers() {
   bar.setAttribute("aria-label", "Таймеры");
   bar.addEventListener("click", onTimerBarClick);
   document.body.appendChild(bar);
+  if ("ResizeObserver" in window) new ResizeObserver(() => syncTimerHeight(bar)).observe(bar);
+  else window.addEventListener("resize", () => syncTimerHeight(bar));
   // Звук в браузере разрешён только после действия пользователя — готовим
   // аудио при первом касании, чтобы сигнал сработал, даже если экран не трогали.
   document.addEventListener("pointerdown", unlockAudio, { once: true });
@@ -61,16 +68,17 @@ function unlockAudio() {
 }
 
 // label — что готовится («Шаг 2: тушить»), minutes — длительность.
-function startTimer(label, minutes) {
+function startTimer(label, minutes, cookStep) {
+  const ms = Math.round(Number(minutes) * 60000);
+  if (!(ms > 0) || !Number.isSafeInteger(Date.now() + ms)) return false;
   unlockAudio();
   askNotifyPermission();
-  const ms = Math.round(Number(minutes) * 60000);
-  if (!(ms > 0)) return;
-  timers.push({ id: newId("tm"), label, total: ms, endsAt: Date.now() + ms, pausedLeft: null, done: false });
+  timers.push({ id: newId("tm"), label, cookStep, total: ms, endsAt: Date.now() + ms, pausedLeft: null, done: false });
   saveTimers();
   renderTimers();
   startTicking();
   announce(`Таймер на ${formatAmount(minutes)} мин запущен`);
+  return true;
 }
 
 function startTicking() {
@@ -165,6 +173,11 @@ function renderTimers() {
     if (again) again.focus();
   }
   // Высота плашки — чтобы низ страницы и режима готовки не прятался под ней.
+  syncTimerHeight(bar);
+  if (typeof updateCookTimerButton === "function") updateCookTimerButton();
+}
+
+function syncTimerHeight(bar) {
   document.body.style.setProperty("--timers-h", timers.length ? bar.offsetHeight + 16 + "px" : "0px");
 }
 
@@ -186,6 +199,7 @@ function onTimerBarClick(e) {
     case "pause": t.pausedLeft = timerLeft(t); break;
     case "resume": t.endsAt = Date.now() + t.pausedLeft; t.pausedLeft = null; break;
     case "plus":
+      t.total += 60000;
       if (t.pausedLeft !== null) t.pausedLeft += 60000;
       else t.endsAt += 60000;
       break;

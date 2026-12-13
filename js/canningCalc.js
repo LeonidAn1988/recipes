@@ -20,7 +20,8 @@ function canningMode(productId, jarId, gauge, elevationM) {
   }
 
   const elevation = Number(elevationM);
-  if (!(elevation >= 0)) return { ok: false, reason: "Укажите высоту над уровнем моря (для большинства городов России — до 300 м)." };
+  if (!Number.isFinite(elevation) || elevation < 0 || !String(elevationM ?? "").trim()) return { ok: false, reason: "Укажите высоту над уровнем моря (для большинства городов России — до 300 м)." };
+  if (!Object.hasOwn(CANNER_PRESSURE, gauge)) return { ok: false, reason: "Выберите тип манометра." };
   const feet = elevation * FT_PER_M;
   const band = (CANNER_PRESSURE[gauge] || []).find(b => feet <= b.maxFt);
   if (!band) {
@@ -44,9 +45,14 @@ function canningMode(productId, jarId, gauge, elevationM) {
 function canningBatch(rawKg, perJarG, capacity, product, jar) {
   const grams = Number(rawKg) * 1000;
   const per = Number(perJarG);
-  const cap = Math.floor(Number(capacity));
-  if (!(grams > 0) || !(per > 0) || !(cap > 0)) return { error: "Укажите вес сырья, сколько помещается в банку и сколько банок входит в автоклав." };
-  const jars = Math.ceil(grams / per);
+  const cap = Number(capacity);
+  if (!Number.isFinite(grams) || !(grams > 0) || !Number.isFinite(per) || !(per > 0) || !Number.isSafeInteger(cap) || !(cap > 0)) return { error: "Укажите вес сырья, сколько помещается в банку и целое число банок за загрузку." };
+  // 2,015 кг / 403 г даёт в JS 5,000000000000001. Компенсируем только
+  // погрешность вычисления у целой границы, не округляя вес до граммов.
+  const ratio = grams / per;
+  const tolerance = Math.min(2 * Number.EPSILON * ratio, 1e-9);
+  const jars = Math.max(1, Math.ceil(ratio - tolerance));
+  if (!Number.isSafeInteger(jars)) return { error: "Проверьте вес сырья и объём загрузки." };
   const loads = Math.ceil(jars / cap);
   const saltTsp = saltPerJar(product, jar);
   return { jars, loads, lastLoad: jars - (loads - 1) * cap, saltTsp, saltGrams: saltTsp * 6 };
@@ -67,8 +73,13 @@ function defaultPerJar(jar) {
 }
 
 function addMonths(isoDate, months) {
-  const d = new Date(isoDate + "T12:00:00");
-  d.setMonth(d.getMonth() + months);
+  const d = new Date(isoDate + "T00:00:00Z");
+  if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0, 10) !== isoDate) return "";
+  const day = d.getUTCDate();
+  // Последнее число целевого месяца для 29 февраля и 31-го числа.
+  d.setUTCMonth(d.getUTCMonth() + months + 1, 0);
+  if (!Number.isFinite(d.getTime()) || d.getUTCFullYear() > 9999) return "";
+  d.setUTCDate(Math.min(day, d.getUTCDate()));
   return d.toISOString().slice(0, 10);
 }
 
@@ -88,6 +99,9 @@ const LID_TYPES = {
 
 function cannerValidation(cannerType, lidType) {
   const reasons = [];
+  if (!Object.hasOwn(CANNER_TYPES, cannerType) || !Object.hasOwn(LID_TYPES, lidType)) {
+    reasons.push("Выберите тип автоклава и крышек.");
+  }
   if (cannerType === "electric") {
     reasons.push("Режимы NCHFP разработаны только для скороварок-консерваторов на плите: в их время заложены выход на давление и естественное остывание именно таких автоклавов. Для электрических автоклавов температуру внутри банок никто не измерял — NCHFP их режимы к ним не применяет.");
   }

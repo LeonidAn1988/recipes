@@ -110,18 +110,30 @@ function stepMetaEditor(step = {}) {
   main.append(kind, action, minutesWrap, parallelLabel);
 
   const heat = document.createElement("div");
-  heat.className = "step-meta-row sm-heat";
+  heat.className = "step-meta-row";
+  const temperature = metaInput("sm-temp", "°C", step.temp || "", "Температура, °C", "decimal");
   heat.append(
     metaSelect("sm-device", "Посуда, прибор…", STEP_DEVICES, step.device, "Посуда или прибор"),
     metaSelect("sm-method", "Способ…", STEP_METHODS, step.method, "Способ термообработки"),
     metaSelect("sm-heat", "Огонь…", HEAT_LEVELS, step.heat, "Сила огня"),
-    metaInput("sm-temp", "°C", step.temp || "", "Температура, °C", "numeric"),
+    temperature,
     metaInput("sm-program", "режим прибора, напр. «Тушение рыба»", step.program || "", "Режим прибора")
   );
 
+  const validate = () => {
+    const time = parseAmount(minutes.value);
+    const temp = parseAmount(temperature.value);
+    minutes.setCustomValidity(minutes.value.trim() && !(Number.isSafeInteger(time) && time > 0)
+      ? "Укажите время в целых минутах больше нуля." : "");
+    temperature.setCustomValidity(kind.value === "heat" && temperature.value.trim() && !(Number.isFinite(temp) && temp > 0)
+      ? "Укажите температуру больше нуля." : "");
+  };
+  minutes.addEventListener("input", validate);
+  temperature.addEventListener("input", validate);
   const sync = () => {
     heat.classList.toggle("hidden", kind.value !== "heat");
     action.classList.toggle("hidden", kind.value !== "prep");
+    validate();
   };
   kind.addEventListener("change", sync);
   sync();
@@ -172,13 +184,16 @@ function stepsTimeline(steps) {
   const blocks = [];
   let known = 0;
   (steps || []).forEach(s => {
-    const m = Number(s.minutes) || 0;
+    const m = Number(s.minutes) > 0 && Number.isFinite(Number(s.minutes)) ? Number(s.minutes) : 0;
     if (m > 0) known++;
-    if (s.parallel && blocks.length) blocks[blocks.length - 1] = Math.max(blocks[blocks.length - 1], m);
-    else blocks.push(m);
+    if (!s.parallel || !blocks.length) blocks.push({ total: 0, heat: 0 });
+    const block = blocks[blocks.length - 1];
+    block.total = Math.max(block.total, m);
+    if (s.kind === "heat") block.heat = Math.max(block.heat, m);
   });
-  const heat = (steps || []).filter(s => s.kind === "heat").reduce((sum, s) => sum + (Number(s.minutes) || 0), 0);
-  return { total: blocks.reduce((a, b) => a + b, 0), heat, known };
+  const total = blocks.reduce((sum, block) => sum + block.total, 0);
+  const heat = blocks.reduce((sum, block) => sum + block.heat, 0);
+  return { total, heat, known };
 }
 
 // Способ приготовления для БЖУ по шагам: способ самого долгого шага
@@ -241,26 +256,61 @@ function wordStems(name) {
 function ingredientsInStep(text, ingredients) {
   const words = norm(text).split(/[^a-zа-я]+/).filter(Boolean);
   const found = [];
+  // «Сливочное масло» и «растительное масло» имеют общую основу.
+  // Уточнение рядом со словом «масло» относится только к этому виду.
+  const oilTypes = ["сливочн", "растительн", "оливков", "подсолнечн", "кокосов"];
+  const oilMentions = words.flatMap((w, index) => {
+    if (!/^масл(?:о|а|у|ом|е)$/.test(w)) return [];
+    return [oilTypes.find(t => words[index - 1]?.startsWith(t) || words[index + 1]?.startsWith(t))];
+  });
   (ingredients || []).forEach((ing, i) => {
+    if (Array.isArray(ing.cookUses) && ing.cookUses.includes(text)) {
+      found.push(i);
+      return;
+    }
     const stems = wordStems(ing.product);
+    if (oilMentions.length && stems.some(s => s.stem === "масл")) {
+      const type = oilTypes.find(t => norm(ing.product).includes(t));
+      if (type && !oilMentions.some(value => !value || value === type) &&
+          !words.some(w => w.startsWith(type))) return;
+    }
     if (stems.some(({ stem, maxLen }) => words.some(w => w.startsWith(stem) && w.length <= maxLen))) found.push(i);
   });
   return found;
+}
+
+// Связь живёт в составе, поэтому версии сохраняют и количество на шаг.
+// Стабильный идентификатор шага не зависит от позиции и текста инструкции.
+function portionAt(ing, step) {
+  return step?.portionId && Array.isArray(ing.stepAmounts)
+    ? ing.stepAmounts.find(p => p.stepId === step.portionId) : undefined;
+}
+
+function ingredientAt(ing, step) {
+  const part = portionAt(ing, step);
+  return part ? { ...ing, amount: part.amount, sourceAmount: null } : ing;
+}
+
+function stepIngredientIndices(step, ingredients) {
+  const inferred = new Set(ingredientsInStep(step.text, ingredients));
+  return (ingredients || []).flatMap((ing, i) =>
+    (Array.isArray(ing.stepAmounts) ? portionAt(ing, step) : inferred.has(i)) ? [i] : []);
 }
 
 // Время шага: указанное в поле или найденное в тексте («варить 5 минут»,
 // «35–40 минут», «1 час», «1,5 часа»). Для диапазона берём нижнюю границу —
 // таймер лучше пусть позовёт проверить готовность пораньше.
 function stepMinutes(step) {
-  if (Number(step.minutes) > 0) return Number(step.minutes);
+  if (Number(step.minutes) > 0 && Number.isFinite(Number(step.minutes))) return Number(step.minutes);
   // «ч. л.» и «ч.л.» — чайная ложка, а не час.
   const t = norm(step.text).replace(/,/g, ".").replace(/ч\.?\s*л\.?/g, " ложк ");
   const num = "(\\d+(?:\\.\\d+)?)(?:\\s*[–—-]\\s*\\d+(?:\\.\\d+)?)?";
-  const hours = t.match(new RegExp(num + "\\s*(?:час|ч(?![а-я]))"));
-  const mins = t.match(new RegExp(num + "\\s*мин"));
+  // «Разрезать на 4 части» и «добавить 2 миндаля» не задают время.
+  const hours = t.match(new RegExp(num + "\\s*ч(?:ас(?:а|ов)?)?(?![а-я])"));
+  const mins = t.match(new RegExp(num + "\\s*мин(?:ут[аыу]?)?(?![а-я])"));
   let total = 0;
   if (hours) total += Number(hours[1]) * 60;
   // «1 час 30 минут» — складываем; одни минуты — как есть.
   if (mins) total += Number(mins[1]);
-  return Math.round(total);
+  return Number.isSafeInteger(Math.round(total)) ? Math.round(total) : 0;
 }

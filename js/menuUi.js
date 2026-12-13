@@ -9,6 +9,15 @@
 let menuItems = loadMenu();
 
 function initMenuUi() {
+  const more = document.createElement("button");
+  more.id = "addMoreToMenuBtn";
+  more.type = "button";
+  more.className = "btn btn-secondary hidden";
+  more.addEventListener("click", () => {
+    if (selectedId) addRecipeToMenu(selectedId);
+  });
+  el("addToMenuBtn").after(more);
+
   el("menuAddBtn").addEventListener("click", () => {
     const id = el("menuRecipeSelect").value;
     if (id) addRecipeToMenu(id);
@@ -19,13 +28,9 @@ function initMenuUi() {
   el("clearMenuBtn").addEventListener("click", () => {
     if (menuItems.length === 0) return;
     if (!confirm("Очистить меню? Отметки «куплено» тоже снимутся.")) return;
-    menuItems.forEach(i => addTombstone("menu:" + i.recipeId));
-    menuItems = [];
-    saveMenu(menuItems);
     const planner = loadSection("planner");
     planner.checked = {};
-    saveSection("planner", planner);
-    render();
+    if (saveMenuItems([], planner)) renderMenuView();
   });
 
   el("resetShoppingBtn").addEventListener("click", () => {
@@ -33,8 +38,7 @@ function initMenuUi() {
     if (!Object.keys(planner.checked).length) return;
     if (!confirm("Снять все отметки «куплено»?")) return;
     planner.checked = {};
-    saveSection("planner", planner);
-    renderMenuView();
+    if (saveSection("planner", planner)) renderMenuView();
   });
 
   el("templateForm").addEventListener("submit", e => {
@@ -47,38 +51,100 @@ function initMenuUi() {
     }
     const planner = loadSection("planner");
     planner.templates.push({ id: newId("tpl"), name, items: menuItems.map(i => ({ ...i })) });
-    saveSection("planner", planner);
+    if (!saveSection("planner", planner)) return;
     el("templateName").value = "";
     renderTemplates();
   });
   el("templateList").addEventListener("click", onTemplateAction);
 }
 
-function addRecipeToMenu(recipeId) {
-  const recipe = recipes.find(r => r.id === recipeId);
-  if (!recipe) return;
-
-  const defaultServings = parseServings(recipe.servings) || 1;
-  const existing = menuItems.find(i => i.recipeId === recipeId);
-
-  clearTombstone("menu:" + recipeId);
-  if (existing) existing.servings += defaultServings;
-  else menuItems.push({ recipeId, servings: defaultServings });
-
-  saveMenu(menuItems);
-  updateMenuBadge();
-  if (activeView === "menu") renderMenuView();
+// В старой книге true означало «куплено» без веса. У новых отметок храним
+// купленный вес до очистки, чтобы перепроверить его и после синхронизации.
+function purchaseCovers(saved, entry) {
+  if (!entry || !saved) return false;
+  if (saved === true) return true;
+  return Number.isFinite(saved.grams) && entry.grams <= saved.grams * (1 + 1e-12) &&
+    (!entry.byTaste || saved.byTaste === true) &&
+    (!entry.unmeasured.length || JSON.stringify(saved.unmeasured) === JSON.stringify(entry.unmeasured));
 }
 
-function removeRecipeFromMenu(recipeId) {
-  addTombstone("menu:" + recipeId);
-  menuItems = menuItems.filter(i => i.recipeId !== recipeId);
-  saveMenu(menuItems);
+function saveMenuItems(next, planner) {
+  if (!planner) {
+    const current = loadSection("planner");
+    const checked = Object.keys(current.checked);
+    if (checked.length) {
+      const byName = items => new Map(calcMenu(items).shopping.map(entry => [entry.name, entry]));
+      const before = byName(menuItems);
+      const after = byName(next);
+      for (const name of checked) {
+        const saved = current.checked[name] === true ? before.get(name) : current.checked[name];
+        if (purchaseCovers(saved, before.get(name)) && purchaseCovers(saved, after.get(name))) continue;
+        delete current.checked[name];
+        planner = current;
+      }
+    }
+  }
+  if (!saveMenu(next, planner)) return false;
+  menuItems = loadMenu();
+  return true;
+}
+
+function addMenuItems(items) {
+  const next = menuItems.map(i => ({ ...i }));
+  for (const { recipeId, servings } of items) {
+    const existing = next.find(i => i.recipeId === recipeId);
+    if (existing) existing.servings += servings;
+    else next.push({ recipeId, servings });
+  }
+  return saveMenuItems(next);
+}
+
+function addRecipeToMenu(recipeId, servings) {
+  const recipe = recipes.find(r => r.id === recipeId);
+  if (!recipe) return false;
+  if (servings === undefined) servings = parseServings(recipe.servings) || 1;
+  if (!Number.isFinite(servings) || servings <= 0) return false;
+  if (!addMenuItems([{ recipeId, servings }])) return false;
+  if (activeView === "menu") renderMenuView();
+  else {
+    updateMenuBadge();
+    if (activeView === "recipes" && selectedId === recipeId) renderRecipeMenuAction(recipeId);
+  }
+  announce(`В меню добавлено блюдо «${recipe.title}». Порций добавлено ${formatAmount(servings)}.`);
+  return true;
+}
+
+function menuPortions(count, adding = false) {
+  const unit = Number.isInteger(count) ? plural(count, adding ? "порцию" : "порция", "порции", "порций") : "порции";
+  return `${formatAmount(count)} ${unit}`;
+}
+
+function renderRecipeMenuAction(recipeId) {
+  const item = menuItems.find(i => i.recipeId === recipeId);
+  const button = el("addToMenuBtn");
+  const more = el("addMoreToMenuBtn");
+  button.classList.toggle("in-menu", Boolean(item));
+  more.classList.toggle("hidden", !item);
+  button.textContent = item ? `В меню ${menuPortions(item.servings)} · Открыть` : "В меню";
+  if (item) {
+    const recipe = recipes.find(r => r.id === recipeId);
+    more.textContent = `Добавить ещё ${menuPortions(parseServings(recipe.servings) || 1, true)}`;
+  }
+}
+
+function openOrAddRecipeMenu() {
+  if (!selectedId) return;
+  if (!menuItems.some(item => item.recipeId === selectedId)) return addRecipeToMenu(selectedId);
+  setView("menu");
+  el("menuRecipeSelect").value = selectedId;
+  el("menuRecipeSelect").focus({ preventScroll: true });
 }
 
 function updateMenuBadge() {
   const btn = el("appNav").querySelector('[data-view="menu"]');
   const count = menuItems.filter(i => recipes.some(r => r.id === i.recipeId)).length;
+  const tab = el("tabBar").querySelector('[data-tab-view="menu"] span');
+  tab.textContent = count > 0 ? `Меню ${count}` : "Меню";
   btn.textContent = "Меню";
   if (count > 0) {
     const badge = document.createElement("span");
@@ -89,14 +155,14 @@ function updateMenuBadge() {
 }
 
 // Собирает расчёт по всему меню: строки блюд, итоги дня и список покупок.
-function calcMenu() {
+function calcMenu(planned = menuItems) {
   const items = [];
   const day = { kcal: 0, protein: 0, fat: 0, carbs: 0, gl: 0, complete: true };
   let carbsWithGi = 0;
   let giWeightedSum = 0;
   const shopping = new Map();
 
-  menuItems.forEach(item => {
+  planned.forEach(item => {
     const recipe = recipes.find(r => r.id === item.recipeId);
     if (!recipe) return;
 
@@ -119,7 +185,8 @@ function calcMenu() {
     day.protein += scaled.protein;
     day.fat += scaled.fat;
     day.carbs += scaled.carbs;
-    if (scaled.gl !== null) day.gl += scaled.gl;
+    if (scaled.gl === null && scaled.carbs > 0) day.gl = null;
+    if (day.gl !== null && scaled.gl !== null) day.gl += scaled.gl;
 
     const recipeCarbsWithGi = total.carbs * total.giCoverage * factor;
     if (total.gi !== null && recipeCarbsWithGi > 0) {
@@ -135,15 +202,20 @@ function calcMenu() {
         product,
         grams: 0,
         netGrams: 0,
-        byTaste: false
+        byTaste: false,
+        unmeasured: []
       };
       // Покупать нужно с запасом на очистку: в рецепте чистый вес.
       const grams = rows[i].grams * factor;
       if (grams > 0) {
         entry.netGrams += grams;
         entry.grams += grossFromNet(grams, ingredientWaste(ing, product));
-      } else {
+      } else if (ing.unit === "по вкусу") {
         entry.byTaste = true;
+      } else {
+        entry.unmeasured.push(ing.amount > 0 && ing.unit
+          ? `${formatAmount(ing.amount * factor)} ${ing.unit}`
+          : "количество не указано");
       }
       shopping.set(key, entry);
     });
@@ -152,6 +224,7 @@ function calcMenu() {
   });
 
   day.gi = carbsWithGi > 0 ? giWeightedSum / carbsWithGi : null;
+  if (day.gi === null) day.gl = null;
 
   return { items, day, shopping: [...shopping.values()] };
 }
@@ -188,13 +261,12 @@ function fillMenuRecipeSelect() {
     });
 
   if ([...select.options].some(o => o.value === current)) select.value = current;
+  el("menuAddBtn").disabled = !select.options.length;
 }
 
 function renderMenuItems(items, day) {
   const tbody = el("menuItemsBody");
-  const tfoot = el("menuItemsFoot");
   tbody.innerHTML = "";
-  tfoot.innerHTML = "";
 
   items.forEach(({ item, recipe, scaled }) => {
     const titleBtn = document.createElement("button");
@@ -210,15 +282,35 @@ function renderMenuItems(items, day) {
 
     const servingsInput = document.createElement("input");
     servingsInput.type = "number";
-    servingsInput.min = "0.5";
-    servingsInput.step = "0.5";
+    servingsInput.min = "0";
+    servingsInput.step = "any";
+    servingsInput.inputMode = "decimal";
+    servingsInput.setAttribute("aria-label", `Количество порций для «${recipe.title}»`);
     servingsInput.value = item.servings;
     servingsInput.className = "servings-input";
     servingsInput.addEventListener("change", () => {
       const value = Number(servingsInput.value);
-      item.servings = value > 0 ? value : 1;
-      saveMenu(menuItems);
-      renderMenuView();
+      const current = menuItems.find(i => i.recipeId === recipe.id);
+      if (!current) return;
+      if (!Number.isFinite(value) || value <= 0) {
+        servingsInput.value = current.servings;
+        announce("Число порций должно быть больше нуля. Сохранено прежнее значение.");
+        return;
+      }
+      const next = menuItems.map(i => i === current ? { ...i, servings: value } : i);
+      if (!saveMenuItems(next)) {
+        servingsInput.value = current.servings;
+        return;
+      }
+      // change срабатывает на mousedown соседнего поля или кнопки.
+      // Если заменить строку целиком, click потеряется вместе с фокусом.
+      const result = calcMenu();
+      const updated = result.items.find(i => i.recipe.id === recipe.id);
+      const row = servingsInput.closest("tr");
+      menuNutrients(updated.scaled).forEach(({ text }, i) => { row.cells[i + 2].textContent = text; });
+      renderMenuFoot(result.day);
+      renderMenuSummary(result.day);
+      renderShoppingList(result.shopping, { amountsOnly: true });
     });
 
     const removeBtn = document.createElement("button");
@@ -226,33 +318,33 @@ function renderMenuItems(items, day) {
     removeBtn.className = "btn-icon";
     removeBtn.textContent = "✕";
     removeBtn.title = "Убрать из меню";
+    removeBtn.setAttribute("aria-label", `Убрать «${recipe.title}» из меню`);
     removeBtn.addEventListener("click", () => {
-      menuItems = menuItems.filter(i => i !== item);
-      addTombstone("menu:" + item.recipeId);
-      saveMenu(menuItems);
-      renderMenuView();
+      const next = menuItems.filter(i => i.recipeId !== recipe.id);
+      if (saveMenuItems(next)) renderMenuView();
     });
 
     tbody.appendChild(buildRow([
       { node: titleBtn },
       { node: servingsInput, cls: "num" },
-      { text: scaled.complete ? Math.round(scaled.kcal) : "—", cls: "num" },
-      { text: scaled.complete ? fmt(scaled.protein) : "—", cls: "num" },
-      { text: scaled.complete ? fmt(scaled.fat) : "—", cls: "num" },
-      { text: scaled.complete ? fmt(scaled.carbs) : "—", cls: "num" },
-      { text: !scaled.complete || scaled.gl === null ? "—" : fmt(scaled.gl), cls: "num" },
+      ...menuNutrients(scaled),
       { node: removeBtn, cls: "actions" }
     ]));
   });
 
-  tfoot.appendChild(buildRow([
+  renderMenuFoot(day);
+}
+
+function menuNutrients(values) {
+  return [Math.round(values.kcal), fmt(values.protein), fmt(values.fat), fmt(values.carbs), fmt(values.gl)]
+    .map(text => ({ text: values.complete ? text : "—", cls: "num" }));
+}
+
+function renderMenuFoot(day) {
+  el("menuItemsFoot").replaceChildren(buildRow([
     { text: day.complete ? "Итого" : "Итог недоступен: неполный состав" },
     { text: "" },
-    { text: day.complete ? Math.round(day.kcal) : "—", cls: "num" },
-    { text: day.complete ? fmt(day.protein) : "—", cls: "num" },
-    { text: day.complete ? fmt(day.fat) : "—", cls: "num" },
-    { text: day.complete ? fmt(day.carbs) : "—", cls: "num" },
-    { text: day.complete ? fmt(day.gl) : "—", cls: "num" },
+    ...menuNutrients(day),
     { text: "" }
   ]));
 }
@@ -287,9 +379,10 @@ function renderMenuSummary(day) {
   glCard.innerHTML = `
     <div class="nutrition-card-title">Гликемическая нагрузка за день</div>
     <div class="glycemic-value"></div>
-    <div class="glycemic-note">суточная норма ориентировочно до 100</div>
+    <div class="glycemic-note"></div>
   `;
   glCard.querySelector(".glycemic-value").textContent = fmt(day.gl);
+  glCard.querySelector(".glycemic-note").textContent = day.gl === null ? "недостаточно данных по ГИ" : "сумма по блюдам меню";
   wrap.appendChild(glCard);
 }
 
@@ -303,7 +396,7 @@ const STORE_DEPARTMENTS = [
   { name: "Масла, соусы, специи", categories: ["Масла, соусы и специи"] },
   { name: "Напитки", categories: ["Напитки"] }
 ];
-const OTHER_DEPARTMENT = "Прочее (нет в базе продуктов)";
+const OTHER_DEPARTMENT = "Прочее";
 
 function departmentOf(product) {
   if (!product) return OTHER_DEPARTMENT;
@@ -311,14 +404,51 @@ function departmentOf(product) {
   return dep ? dep.name : OTHER_DEPARTMENT;
 }
 
-function renderShoppingList(shopping) {
+function renderShoppingAmount(amount, entry) {
+  const parts = entry.grams > 0 ? [formatQuantity(entry.product, entry.grams)] : [];
+  amount.removeAttribute("title");
+  if (entry.grams - entry.netGrams > 0.5) {
+    amount.title = `С запасом на очистку. Чистого веса нужно ${formatQuantity(entry.product, entry.netGrams)}.`;
+    parts[0] += " *";
+  }
+  parts.push(...entry.unmeasured);
+  if (entry.byTaste) parts.push("по вкусу");
+  amount.textContent = parts.join(" + ");
+}
+
+function renderShoppingList(shopping, { amountsOnly = false } = {}) {
   const wrap = el("shoppingList");
-  wrap.innerHTML = "";
   const planner = loadSection("planner");
   const pantry = new Set(planner.pantry || []);
+  const bought = entry => Object.hasOwn(planner.checked, entry.name) &&
+    purchaseCovers(planner.checked[entry.name], entry);
   // Воду покупать не нужно — в список её не выводим.
   const toBuy = shopping.filter(e => !pantry.has(e.name) && !/^вода$/i.test(e.name));
 
+  const unknown = toBuy.filter(e => !e.product).length;
+  el("shoppingHint").textContent = !toBuy.length ? "Покупать ничего не нужно."
+    : unknown > 0 ? `В базе нет ${unknown} ${plural(unknown, "продукта", "продуктов", "продуктов")}. Проверьте количества и единицы измерения.`
+    : "Количества суммированы по всем блюдам меню и пересчитаны под указанное число порций.";
+  if (toBuy.some(e => e.grams - e.netGrams > 0.5)) {
+    el("shoppingHint").textContent += " * — вес до очистки: с запасом на отходы (картофель, морковь, рыба и т. п.).";
+  }
+
+  // При смене порций оставляем галочки и кнопки под пальцем на месте.
+  if (amountsOnly) {
+    const amounts = new Map([...wrap.querySelectorAll(".shopping-amount")].map(node => [node.dataset.name, node]));
+    if (toBuy.length === amounts.size && toBuy.every(e => amounts.has(e.name))) {
+      toBuy.forEach(e => {
+        const amount = amounts.get(e.name);
+        renderShoppingAmount(amount, e);
+        const li = amount.closest("li");
+        const checked = bought(e);
+        li.querySelector("input").checked = checked;
+        li.classList.toggle("bought", checked);
+      });
+      return;
+    }
+  }
+  wrap.innerHTML = "";
   const groups = new Map();
   toBuy.forEach(entry => {
     const dep = departmentOf(entry.product);
@@ -336,17 +466,17 @@ function renderShoppingList(shopping) {
 
     const ul = document.createElement("ul");
     // Купленное — вниз группы, чтобы перед глазами было то, что осталось.
-    entries.sort((a, b) => (Boolean(planner.checked[a.name]) - Boolean(planner.checked[b.name])) || a.name.localeCompare(b.name, "ru"))
+    entries.sort((a, b) => (bought(a) - bought(b)) || a.name.localeCompare(b.name, "ru"))
       .forEach(entry => {
         const li = document.createElement("li");
         const label = document.createElement("label");
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
-        checkbox.checked = Boolean(planner.checked[entry.name]);
+        checkbox.checked = bought(entry);
         checkbox.addEventListener("change", () => {
           // На месте, без перерисовки: строка не уезжает из-под пальца.
+          if (!setShoppingChecked(entry.name, checkbox.checked)) checkbox.checked = !checkbox.checked;
           li.classList.toggle("bought", checkbox.checked);
-          setShoppingChecked(entry.name, checkbox.checked);
         });
 
         const name = document.createElement("span");
@@ -355,11 +485,8 @@ function renderShoppingList(shopping) {
 
         const amount = document.createElement("span");
         amount.className = "shopping-amount";
-        amount.textContent = entry.grams > 0 ? formatQuantity(entry.product, entry.grams) : "по вкусу";
-        if (entry.grams - entry.netGrams > 0.5) {
-          amount.title = `С запасом на очистку. Чистого веса нужно ${formatQuantity(entry.product, entry.netGrams)}.`;
-          amount.textContent += " *";
-        }
+        amount.dataset.name = entry.name;
+        renderShoppingAmount(amount, entry);
         label.append(checkbox, name, amount);
 
         const home = document.createElement("button");
@@ -379,15 +506,6 @@ function renderShoppingList(shopping) {
   });
 
   renderPantry(shopping, pantry);
-
-  const unknown = toBuy.filter(e => !e.product).length;
-  el("shoppingHint").textContent = unknown > 0
-    ? `${unknown} ${plural(unknown, "позиции нет", "позиций нет", "позиций нет")} в базе продуктов — ` +
-      "их количество посчитано по общим нормам единиц, а БЖУ в итогах не учтены."
-    : "Количества суммированы по всем блюдам меню и пересчитаны под указанное число порций.";
-  if (toBuy.some(e => e.grams - e.netGrams > 0.5)) {
-    el("shoppingHint").textContent += " * — вес до очистки: с запасом на отходы (картофель, морковь, рыба и т. п.).";
-  }
 }
 
 function renderPantry(shopping, pantry) {
@@ -412,9 +530,14 @@ function renderPantry(shopping, pantry) {
 
 function setShoppingChecked(name, checked) {
   const planner = loadSection("planner");
-  if (checked) planner.checked[name] = true;
-  else delete planner.checked[name];
-  saveSection("planner", planner);
+  if (checked) {
+    // После изменения порций строка остаётся в DOM, а её прежний вес уже устарел.
+    const entry = calcMenu().shopping.find(item => item.name === name);
+    if (!entry) return false;
+    const { grams, byTaste, unmeasured } = entry;
+    planner.checked = { ...planner.checked, [name]: { grams, byTaste, unmeasured } };
+  } else delete planner.checked[name];
+  return saveSection("planner", planner);
 }
 
 function togglePantry(name, add) {
@@ -424,8 +547,7 @@ function togglePantry(name, add) {
   else set.delete(name);
   planner.pantry = [...set].sort((a, b) => a.localeCompare(b, "ru"));
   delete planner.checked[name];
-  saveSection("planner", planner);
-  renderMenuView();
+  if (saveSection("planner", planner)) renderMenuView();
 }
 
 // --- Шаблоны меню ---
@@ -441,9 +563,9 @@ function renderTemplates() {
         <div class="bottle-facts">${esc(names.join(", ") || "рецепты удалены")}</div>
       </div>
       <div class="bottle-actions">
-        <button type="button" class="btn btn-secondary btn-small" data-tpl="load" data-id="${t.id}">Заменить меню</button>
-        <button type="button" class="btn btn-secondary btn-small" data-tpl="add" data-id="${t.id}">Добавить к меню</button>
-        <button type="button" class="btn-icon" data-tpl="del" data-id="${t.id}" aria-label="Удалить шаблон «${esc(t.name)}»">✕</button>
+        <button type="button" class="btn btn-secondary btn-small" data-tpl="load" data-id="${esc(t.id)}">Заменить меню</button>
+        <button type="button" class="btn btn-secondary btn-small" data-tpl="add" data-id="${esc(t.id)}">Добавить к меню</button>
+        <button type="button" class="btn-icon" data-tpl="del" data-id="${esc(t.id)}" aria-label="Удалить шаблон «${esc(t.name)}»">✕</button>
       </div>
     </li>`;
   }).join("") : `<li class="hint">Шаблонов пока нет.</li>`;
@@ -459,28 +581,17 @@ function onTemplateAction(e) {
   if (btn.dataset.tpl === "del") {
     if (!confirm(`Удалить шаблон «${t.name}»?`)) return;
     planner.templates = planner.templates.filter(x => x.id !== t.id);
-    addTombstone(t.id);
-    saveSection("planner", planner);
+    if (!saveSection("planner", planner)) return;
   } else if (!valid.length) {
     alert(`Все рецепты шаблона «${t.name}» удалены из книги — загружать нечего.`);
     return;
   } else if (btn.dataset.tpl === "load") {
     if (menuItems.length && !confirm(`Заменить текущее меню шаблоном «${t.name}»?`)) return;
-    menuItems.filter(m => !valid.some(i => i.recipeId === m.recipeId)).forEach(m => addTombstone("menu:" + m.recipeId));
-    valid.forEach(i => clearTombstone("menu:" + i.recipeId));
-    menuItems = valid.map(i => ({ ...i }));
-    saveMenu(menuItems);
     planner.checked = {};
-    saveSection("planner", planner);
+    if (!saveMenuItems(valid, planner)) return;
     if (valid.length < t.items.length) alert(`Пропущено удалённых рецептов: ${t.items.length - valid.length}.`);
   } else {
-    valid.forEach(i => {
-      clearTombstone("menu:" + i.recipeId);
-      const existing = menuItems.find(m => m.recipeId === i.recipeId);
-      if (existing) existing.servings += i.servings;
-      else menuItems.push({ ...i });
-    });
-    saveMenu(menuItems);
+    if (!addMenuItems(valid)) return;
   }
   renderMenuView();
 }
