@@ -1,0 +1,149 @@
+
+/* Сверка над формой. Фото, ответ и ручные правки остаются рядом. */
+#recipeFromPhoto:not([hidden]) {
+  display:flex; align-items:center; gap:.65rem; min-height:50px; margin:.5rem 0;
+  white-space:normal; color:var(--accent-ink); font-weight:600; text-align:left;
+}
+#recipeFromPhoto svg {flex:none}
+#photoAdded:empty, #recipePhotoModal [hidden], #recipeFromPhoto[hidden] {display:none!important}
+#photoAdded:not(:empty) {color:var(--accent-ink); font-weight:600; margin:.65rem 0}
+#recipePhotoModal {z-index:65}
+#recipePhotoModal .modal-content {max-width:960px; max-height:96dvh; scroll-padding:6px; overflow-wrap:anywhere; color:var(--text)}
+#recipePhotoModal .modal-content:has(#photoOriginal[hidden]) {max-width:610px}
+#photoForm {font:1rem/1.4 var(--font-body)}
+#photoForm * {min-width:0}
+#photoForm :is(button,input,textarea,select,summary) {
+  font:inherit; max-width:100%; min-height:48px; margin:0; touch-action:manipulation;
+}
+#photoForm :is(button,summary) {font-weight:600; line-height:1.2; white-space:normal; cursor:pointer}
+#photoForm button:disabled {opacity:.55}
+#photoForm :focus-visible {outline:3px solid var(--accent-ink); outline-offset:2px}
+#photoForm :is(.photo-heading,.photo-links,.photo-row) {display:flex; align-items:center; justify-content:space-between; gap:.5rem}
+#photoForm h2 {margin:0; line-height:1.18; font-size:1.44rem}
+#photoForm p {margin:.3rem 0 .75rem}
+#photoForm .photo-heading {margin-bottom:1rem}
+#photoForm .hint {color:var(--text-muted); font-weight:400; font-size:.94rem}
+#photoForm label {display:block; font-size:1rem; font-weight:600; margin-bottom:.72rem}
+#photoForm :is(input:not([type=checkbox]),textarea,select) {
+  display:block; font-weight:400; margin-top:.28rem; width:100%; box-sizing:border-box; font-size:max(16px,1rem);
+  border:1px solid var(--input-border); background:var(--surface); color:var(--text); border-radius:var(--radius);
+  padding:.55rem .6rem;
+}
+#photoForm [aria-invalid=true] {outline:2px solid var(--danger)}
+#photoError:not(:empty) {margin-top:.7rem; color:var(--danger); font-weight:600}
+#photoForm input:disabled {background:var(--surface-alt)}
+#photoFields .btn {width:100%; padding-inline:.65rem}
+#photoPick>.btn {margin-bottom:.65rem}
+#photoForm summary,.photo-link {color:var(--accent-ink); padding:.55rem 0}
+.photo-link {border:none; background:none; text-decoration:underline; text-underline-offset:.2em}
+#photoForm details {border-top:1px solid var(--border); margin-top:.7rem}
+#photoTranscript p {white-space:pre-wrap; max-height:40vh; overflow:auto}
+#photoArea:has(#photoOriginal:not([hidden])) {display:grid; grid-template-columns:1.12fr 1fr; gap:1.4rem; align-items:start}
+#photoOriginal {position:sticky; top:0; text-align:center}
+#photoZoom {border:0; display:block; width:100%; padding:0; background:var(--surface-alt); border-radius:var(--radius); overflow:auto; max-height:58dvh}
+#photoOriginal img {display:block; width:100%; max-height:56dvh; object-fit:contain; border-radius:var(--radius)}
+#photoOriginal.magnified img {width:210%; max-width:none; max-height:none}
+#photoForm #photoPosition {font-weight:600; color:var(--accent-ink)}
+#photoLine {font-size:1.1rem; font-weight:600}
+.photo-measure,.photo-fractions {display:grid; grid-template-columns:1fr 1fr; gap:.55rem}
+.photo-fractions {grid-template-columns:repeat(3,1fr); margin:0 0 .76rem}
+#photoForm .photo-fractions button {font-size:1.32rem; color:var(--accent-ink); padding:.25rem}
+#photoForm .photo-row {border:none; border-bottom:1px solid var(--border); color:var(--accent-ink); background:transparent; width:100%; padding:.55rem 0; text-align:left}
+#photoForm .photo-row strong {color:var(--text); text-align:right; flex:0 0 auto; max-width:50%}
+#photoForm .photo-keep {display:flex; gap:.65rem; align-items:center}
+#photoForm .photo-keep input {flex:none; min-height:24px; width:24px; height:24px}
+@media (hover:hover) {
+  #photoForm .photo-row:hover,#photoForm .photo-link:hover {background:var(--surface-alt)}
+}
+@media(max-width:680px) and (orientation:portrait),(max-width:530px) {
+  #photoArea:has(#photoOriginal:not([hidden])) {display:block}
+  #photoOriginal {position:static}
+  #photoOriginal img {max-height:25dvh}
+  #photoForm h2 {font-size:1.25rem}
+  #photoForm .photo-heading {margin-bottom:10px}
+  #photoForm #photoClose {padding:.4rem .55rem}
+  #photoForm :is(.photo-heading,.photo-links) {flex-wrap:wrap}
+}
+@media(min-width:531px) and (max-height:460px){
+  #recipePhotoModal {padding:0}
+  #recipePhotoModal .modal-content {padding:6px 12px; max-height:100dvh; border-radius:0}
+  #photoForm .photo-heading {margin-bottom:4px}
+  #photoForm #photoOriginal:not(.magnified) img {max-height:50dvh}
+  #photoArea:has(#photoOriginal:not([hidden])) {gap:14px; grid-template-columns:1fr 1.23fr}
+  #photoForm h2 {font-size:1.16rem}
+  #photoForm label {margin-bottom:5px}
+  #photoForm :is(button, input:not([type=checkbox]),select) {min-height:44px; padding-block:4px}
+  #photoForm .photo-fractions {margin-bottom:4px}
+  body.kb-compact #recipePhotoModal .modal-content {max-height:100%; padding-block:0; scroll-padding:2px}
+  body.kb-compact #photoForm #photoOriginal:not(.magnified) img,
+  body.kb-compact #photoForm #photoZoom {max-height:calc(var(--visible-height) - 6px)}
+  body.kb-compact #photoForm #photoZoom {padding:0}
+  body.kb-compact #photoForm #photoOriginal:not(.magnified) img {max-height:calc(var(--visible-height) - 12px)}
+  body.kb-compact #photoExpand {display:none}
+}
+
+
+#photoCaution:empty {display:none}
+#photoCaution:not(:empty) {font-weight:600; color:var(--danger)}
+
+
+#photoChecked small {display:block; color:var(--text); font-weight:400; margin:.25rem 0}
+
+
+/* В режиме подсказок остаётся та же форма. Поля не пересоздаются. */
+#recipeMethods {display:flex; align-items:stretch; gap:.55rem; flex-wrap:wrap; margin-block:.65rem}
+#recipeMethods:has(#recipeFromPhoto[hidden]), #recipeForm #guideHeader[hidden],
+#recipeForm .modal-actions [hidden], #recipeForm[data-guided] > :is(.recipe-intro,#recipeMethods,.recipe-extra,.recipe-extras-heading,#photoAdded,#recipeFormErrors),
+#recipeForm[data-guided] > [hidden] {display:none!important}
+#recipeMethods .btn {padding:.6rem; line-height:1.28; min-width:0; flex:auto; margin:0; min-height:48px; color:var(--accent-ink); font-weight:600; white-space:normal; overflow-wrap:anywhere; justify-content:center}
+#recipeForm #guideHeader {margin:0 0 .75rem; border-bottom:1px solid var(--border)}
+#recipeForm #guideTitle {font-size:1.1rem; line-height:1.35; font-weight:600; margin:.4rem 0 0}
+#recipeForm #guideExit {min-height:44px; font-size:1rem}
+#recipeForm #guideNext {white-space:normal; min-width:0; flex:1; line-height:1.22}
+#recipeForm[data-guided] .recipe-section legend {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
+#recipeForm[data-guided] .recipe-section {margin-block:.35rem}
+/* Минимум для мобильного Safari и увеличение вместе со шрифтом страницы. */
+:is(#recipeForm,#photoForm) :is(input:not([type=checkbox],[type=radio],[type=file]),textarea,select) {
+  font-size:max(16px,1rem)!important;
+}
+#photoForm .entry-switch {display:grid; grid-template-columns:1fr 1.65fr 1.2fr; margin-bottom:1rem; border-bottom:1px solid var(--border)}
+#photoForm .entry-switch button {color:var(--text); background:transparent; border:0; padding:.45rem .17rem; border-bottom:3px solid transparent}
+#photoForm .entry-switch button[aria-pressed=true] {border-bottom-color:currentColor; color:var(--accent-ink)}
+#photoForm .entry-switch button:hover {background:var(--surface-alt)}
+#photoForm .entry-switch button:active {background:var(--border)}
+#photoForm .entry-actions {display:flex; gap:.6rem; flex-wrap:wrap}
+#photoForm .entry-actions button {flex:1 1 7.5rem; min-width:0}
+#photoCamera>.btn,#photoSite>.btn {margin-bottom:.65rem}
+#photoForm #photoHtml {padding:.4rem; overflow:hidden}
+#photoForm #photoRaw,#photoForm #photoSteps {max-height:42dvh; resize:vertical}
+#photoForm #photoLinkIssue:not(:empty) {color:var(--danger); font-weight:600}
+#photoForm #photoHearing:empty {display:none}
+#photoForm .photo-keep small {display:block; font-size:.96rem; font-weight:400; margin-top:.3rem}
+#photoForm #photoParts .photo-keep {align-items:start; padding-block:.5rem}
+#photoForm .photo-keep input {accent-color:var(--accent-ink)}
+#photoForm :is(input,textarea)::placeholder {color:var(--text-muted);opacity:1}
+#recipeModal #recipeDraftStatus {margin-block:.45rem}
+@media (max-width:530px) {
+  #recipeMethods .btn {flex-basis:100%}
+  #photoForm .entry-switch {margin-bottom:.65rem}
+}
+@media (max-height:460px) {
+  #photoForm .entry-switch {margin-bottom:.45rem}
+  #photoForm #photoRaw,#photoForm #photoSteps {max-height:min(38vh,calc(var(--visible-height,100dvh) - 12px)); min-height:46px}
+  #recipeModal:has([data-guided]) #modalTitle {
+    position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+  }
+  #recipeForm[data-guided] #guideHeader {display:flex;align-items:center;justify-content:space-between;gap:.45rem;margin:0}
+  #recipeForm[data-guided] #guideTitle {margin:0;font-size:1rem}
+  #recipeForm[data-guided] #guideExit {padding:0;flex-shrink:0;max-width:42%;line-height:1.2}
+  #recipeForm[data-guided] #recipeDraftStatus:not(.field-error) {display:none}
+  #recipeForm[data-guided] .recipe-section {display:flex;flex-direction:column}
+  #recipeForm[data-guided] .recipe-section > p.hint:not(#partBalance) {order:1}
+  #recipeForm[data-guided] #formIngredients tr {padding:.25rem 0}
+  #recipeForm[data-guided] .modal-actions {padding-block:.3rem}
+  #recipeModal .modal-content:has([data-guided]) {padding-top:.25rem}
+  body.kb-compact #recipeForm[data-guided] .modal-actions {position:static}
+}
+

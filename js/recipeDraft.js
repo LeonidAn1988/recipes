@@ -2,7 +2,7 @@
 // Значения полей читаем без разбора чисел и проверки обязательных строк.
 const recipeDraft = (() => {
   const fields = ["formTitle", "formCategory", "formTags", "formTime", "formServings",
-    "formMethod", "formYield", "formImage", "formVideo"];
+    "formMethod", "formYield", "formImage", "formVideo", "formSource"];
   const metadata = ["kind", "minutes", "action", "device", "method", "heat", "temp", "program"];
   let modal, form, offer, status;
   let key = "", pending = null, timer = null;
@@ -41,6 +41,7 @@ const recipeDraft = (() => {
   }
 
   function clearDraft() {
+    if (typeof recipeReviewDraft !== "undefined") recipeReviewDraft.clear(true);
     try { sessionStorage.removeItem(key); }
     catch { show("Не удалось удалить черновик из вкладки.", true); }
   }
@@ -76,6 +77,7 @@ const recipeDraft = (() => {
 
   function schedule() {
     if (!key || pending || modal.classList.contains("hidden")) return;
+    if (status.textContent === "Черновик пока пуст.") show("Сохраняем черновик…");
     clearTimeout(timer);
     timer = setTimeout(flush, 350);
   }
@@ -132,6 +134,8 @@ const recipeDraft = (() => {
     try {
       const data = JSON.parse(sessionStorage.getItem(key));
       if (!data) return;
+      // Черновики v1, записанные до появления поля «Источник».
+      if (data.fields && !Object.hasOwn(data.fields, "formSource")) data.fields.formSource = "";
       if (!fields.every(id => typeof data.fields?.[id] === "string") || !Array.isArray(data.extras) ||
           !Array.isArray(data.items) || !Array.isArray(data.steps) ||
           !data.items.every(item => Array.isArray(item?.portions) && item.portions.every(Array.isArray)) ||

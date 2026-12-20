@@ -264,6 +264,26 @@ function fillMenuRecipeSelect() {
   el("menuAddBtn").disabled = !select.options.length;
 }
 
+// Таблица перерисовывается при каждом открытии раздела. Восстанавливаем
+// место по блюду, а не по старому DOM-узлу или номеру строки.
+function restoreMenuDish(origin) {
+  requestAnimationFrame(() => {
+    if (activeView !== "menu") return;
+    const dish = el("menuItemsBody").querySelector(`[data-menu-recipe-id="${CSS.escape(String(origin.id))}"]`);
+    if (!dish?.getClientRects().length) {
+      el("menuRecipeSelect").focus({ preventScroll: true });
+      return;
+    }
+    const rect = dish.getBoundingClientRect();
+    const top = isMobile() ? document.querySelector(".app-header").getBoundingClientRect().bottom : 0;
+    const bottom = Math.min(window.innerHeight, ...[el("tabBar"), el("timerBar")]
+      .filter(node => node?.getClientRects().length).map(node => node.getBoundingClientRect().top));
+    const y = Math.max(top, Math.min(origin.top, bottom - rect.height));
+    window.scrollBy(0, rect.top - y);
+    dish.focus({ preventScroll: true });
+  });
+}
+
 function renderMenuItems(items, day) {
   const tbody = el("menuItemsBody");
   tbody.innerHTML = "";
@@ -272,12 +292,14 @@ function renderMenuItems(items, day) {
     const titleBtn = document.createElement("button");
     titleBtn.type = "button";
     titleBtn.className = "link-btn";
+    titleBtn.dataset.menuRecipeId = recipe.id;
     titleBtn.textContent = recipe.title;
     titleBtn.title = "Открыть рецепт";
     titleBtn.addEventListener("click", () => {
+      const origin = { id: recipe.id, top: titleBtn.getBoundingClientRect().top };
       selectedId = recipe.id;
       setView("recipes");
-      if (typeof openMobileDetail === "function") openMobileDetail();
+      openMobileDetail(origin);
     });
 
     const servingsInput = document.createElement("input");

@@ -18,6 +18,7 @@ const KCAL_PRESETS = [
 
 function initRecipesUi() {
   recipeDraft.init();
+  recipePhoto.init();
   const nutritionDetails = el("nutritionDetails");
   if (nutritionDetails) nutritionDetails.open = !window.matchMedia("(max-width: 760px)").matches;
   const search = el("searchInput");
@@ -652,6 +653,11 @@ function renderSteps(recipe) {
 
   const anyMeta = steps.some(st => st.kind || stepMinutes(st));
   stepsEl.classList.toggle("steps-with-icons", anyMeta);
+  const mentions = steps.map(s => stepIngredientIndices(s,recipe.ingredients));
+  const usage = new Map();
+  for (const list of mentions) {
+    for (const k of list) usage.set(k,(usage.get(k)||0)+1);
+  }
 
   steps.forEach((step, i) => {
     const li = document.createElement("li");
@@ -718,15 +724,38 @@ function renderSteps(recipe) {
     }
 
     // Количество упомянутых в шаге ингредиентов — чтобы не листать к списку.
-    const mentioned = stepIngredientIndices(step, recipe.ingredients);
+    const mentioned = mentions[i];
     if (mentioned.length) {
+      const repeated = mentioned.filter(k => usage.get(k)>1 && !portionAt(recipe.ingredients[k],step)
+        && recipe.ingredients[k].unit!=="по вкусу" && Number(recipe.ingredients[k].amount)>0);
       const needs = document.createElement("div");
       needs.className = "step-needs";
       needs.textContent = "Нужно: " + mentioned.map(k => {
         const ing = ingredientAt(recipe.ingredients[k], step);
-        return `${ing.product} — ${ingredientLabel(ing)}`;
+        return `${ing.product} — ${ingredientLabel(ing)}` + (repeated.includes(k) ? " на весь рецепт" : "");
       }).join("; ");
       body.appendChild(needs);
+      if (repeated.length) {
+        const edit = document.createElement("button");
+        edit.className = "link-btn step-allocate";
+        edit.type = "button";
+        edit.textContent = "Уточнить количество на этом шаге";
+        edit.setAttribute("aria-label","Уточнить количество на шаге "+(i+1));
+        edit.onclick = () => {
+          openRecipeModal(recipe);
+          const row = el("formSteps").children[i];
+          const panel = row.querySelector(".step-portions");
+          panel.open = true;
+          // После начального фокуса модального окна показываем нужный продукт.
+          queueMicrotask(()=>setTimeout(()=>{
+            if (!panel.isConnected || !panel.open || el("recipeModal").classList.contains("hidden")) return;
+            recipeParts.refresh();
+            const line = panel.querySelectorAll(".portion-line")[repeated[0]];
+            focusRecipeField(line?.querySelector("[data-part=part]") || panel.querySelector("summary"));
+          },0));
+        };
+        body.append(edit);
+      }
     }
 
     if (step.image) {
@@ -892,6 +921,7 @@ function renderDetail() {
   timeEl.classList.toggle("hidden", !recipe.time);
 
   renderDetailTags(recipe);
+  renderRecipeSource(recipe.sourceNote);
   const notice = el("recipeNotice");
   notice.textContent = recipe.notes || "";
   notice.classList.toggle("hidden", !recipe.notes);
@@ -957,6 +987,43 @@ function renderDetail() {
   el("memberNote").classList.toggle("hidden", !me);
   el("noteWhoBtn").classList.toggle("hidden", Boolean(me));
   el("memberNoteHint").textContent = me ? "Заметка сохраняется в вашем профиле в общей книге." : "Заметки у каждого члена семьи свои — сначала выберите, кто вы.";
+}
+
+// Пользовательский источник не заменяет библиографию PDF и рекомендации
+// в recipe.source. Сырой текст распознавания sourceText в книгу не попадает.
+function recipeSourceInfo(note) {
+  const text = typeof note === "string" ? note.trim() : "";
+  if (text.length > 2048) return { text, error: "Сократите источник до 2048 знаков или оставьте только название книги." };
+  const bare = /^(?:[\p{L}\d-]+\.)+[\p{L}]{2,}(?:[/?#]|$)/u.test(text);
+  if (!bare && !/^(?:https?:|www\.|\/\/|[a-z][\w+.-]*:\S)/i.test(text)) return { text };
+  const address = bare ? "https://" + text : text;
+  if (/^https?:\/\/[^/]/i.test(address) && !/[\s\\]/.test(address)) {
+    try {
+      const url = new URL(address);
+      if (!url.username && !url.password) return { text, url };
+    } catch { /* Показываем ту же подсказку для всех неполных адресов. */ }
+  }
+  return { text, error: "Скопируйте полный адрес страницы из браузера, например https://example.org/pirog, или напишите название книги." };
+}
+
+function renderRecipeSource(note) {
+  const box = el("detailSource");
+  const { text, url } = recipeSourceInfo(note);
+  box.replaceChildren();
+  box.classList.toggle("hidden", !text);
+  if (!text) return;
+  box.append("Источник — ");
+  if (!url) {
+    box.append(text);
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = url.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = url.host;
+  link.setAttribute("aria-label", "Открыть рецепт на " + url.host + " в новой вкладке");
+  box.append(link);
 }
 
 // Теги в карточке кликабельны: нажатие показывает все рецепты с этим тегом.
@@ -1232,7 +1299,9 @@ function addIngredientRow(ing = { product: "", amount: "", unit: "г" }) {
     const units = product ? getUnitsForProduct(product) : GENERIC_UNITS;
     const current = preferred || unitSelect.value;
     unitSelect.innerHTML = "";
-    Object.keys(units).forEach(u => {
+    // Пачки бывают разного веса. Не используем их в расчёте без данных продукта.
+    const options = new Set([...Object.keys(units), "пачка", "упаковка"]);
+    options.forEach(u => {
       const opt = document.createElement("option");
       opt.value = u;
       opt.textContent = u;
@@ -1240,7 +1309,7 @@ function addIngredientRow(ing = { product: "", amount: "", unit: "г" }) {
     });
     // У импортированного рецепта может быть своя мера. Нельзя молча
     // заменить её на граммы при открытии или правке названия продукта.
-    if (current && !Object.hasOwn(units, current)) unitSelect.add(new Option(current, current));
+    if (current && !options.has(current)) unitSelect.add(new Option(current, current));
     unitSelect.value = current || "г";
     syncAmount();
   }
@@ -1291,7 +1360,7 @@ function collectIngredients() {
       if (old.cookUses) ing.cookUses = old.cookUses;
       if (old.waste != null) ing.waste = old.waste;
       if (old.unit === ing.unit) {
-        if (ing.unit === "по вкусу") ing.amount = old.amount ?? 0;
+        if (ing.unit === "по вкусу") ing.amount = old.amount || 0;
         if (old.sourceAmount && old.amount === ing.amount) ing.sourceAmount = old.sourceAmount;
       }
     }
@@ -1470,6 +1539,8 @@ function loadRecipePhoto(input, target) {
 function openRecipeModal(recipe) {
   const form = el("recipeForm");
   form.reset();
+  // Снимок нужен и при правке из старой книги, где ещё нет updatedAt.
+  form.openedRecipe = recipe ? JSON.stringify(recipe) : null;
   delete form.dataset.submitted;
   delete form.dataset.issueList;
   form.querySelectorAll("[data-visited]").forEach(node => delete node.dataset.visited);
@@ -1494,6 +1565,13 @@ function openRecipeModal(recipe) {
   el("formIngredients").innerHTML = "";
   el("formSteps").innerHTML = "";
 
+  // У старых рецептов без автора выбор имени всегда явный.
+  const members = recipe && !recipe.createdBy ? loadProfiles().members : [];
+  const author = el("formAuthor");
+  author.disabled = !members.length;
+  author.replaceChildren(new Option("Общий рецепт", ""), ...members.map(m => new Option(m.name, m.id)));
+  el("recipeAuthorField").classList.toggle("hidden", author.disabled);
+
   if (recipe) {
     el("modalTitle").textContent = "Изменить рецепт";
     el("recipeId").value = recipe.id;
@@ -1506,6 +1584,8 @@ function openRecipeModal(recipe) {
     el("formYield").value = recipe.yieldGrams ? formatAmount(recipe.yieldGrams, false) : "";
     el("formImage").value = recipe.image || "";
     el("formVideo").value = recipe.video || "";
+    el("formSource").value = recipe.sourceNote || "";
+    el("formSource").closest("details").open = Boolean(recipe.sourceNote);
     el("formImage").closest("details").open = Boolean(recipe.image || recipe.video);
 
     (recipe.ingredients || []).forEach(i => addIngredientRow(i));
@@ -1523,6 +1603,8 @@ function openRecipeModal(recipe) {
   syncImagePreview();
   renderTagSuggest();
   el("recipeModal").classList.remove("hidden");
+  el("recipeFromPhoto").hidden = !!recipe;
+  el("photoAdded").textContent = "";
   recipeDraft.open();
 }
 
@@ -1697,6 +1779,14 @@ function recipeFormIssues() {
     try { valid = ["http:", "https:"].includes(new URL(extractVideoUrl(video.value)).protocol); } catch {}
     if (!valid) error(video, "Видео блюда", "Вставьте полную ссылку, которая начинается с https://, или очистите поле.");
   }
+  const source = el("formSource");
+  const sourceIssue = recipeSourceInfo(source.value).error;
+  if (sourceIssue) error(source, "Источник рецепта", sourceIssue);
+  const author = el("formAuthor");
+  if (!author.disabled && author.value && !loadProfiles().members.some(
+      m => m.id === author.value && m.name === author.selectedOptions[0].textContent)) {
+    error(author, "Автор рецепта", "Профиль изменён или удалён. Выберите другое имя или «Общий рецепт».");
+  }
   for (const field of el("recipeForm").elements) {
     const step = field.closest(".step-row");
     const prefix = step ? step.querySelector(".step-number").textContent + ". " : "";
@@ -1760,6 +1850,10 @@ function validateRecipeForm(focusErrors = true) {
 
 function handleRecipeSubmit(e) {
   e.preventDefault();
+  saveRecipeForm(false);
+}
+
+function saveRecipeForm(asCopy) {
   el("formIngredients").querySelectorAll(".ing-product").forEach(normalizeProductField);
   if (!validateRecipeForm() || !recipeParts.reviewRemainder()) return;
 
@@ -1774,20 +1868,46 @@ function handleRecipeSubmit(e) {
     yieldGrams: parseAmount(el("formYield").value) > 0 ? parseAmount(el("formYield").value) : null,
     image: el("formImage").value.trim(),
     video: el("formVideo").value.trim(),
+    sourceNote: el("formSource").value.trim(),
     ingredients: collectIngredients(),
     steps: collectSteps()
   };
 
-  const idx = id ? recipes.findIndex(r => r.id === id) : -1;
+  // Другая вкладка могла сохранить книгу раньше события storage. Берём
+  // весь актуальный список, но сравниваем только открытый рецепт.
+  const latest = readJson(STORAGE_KEYS.recipes, recipes);
+  const idx = id ? latest.findIndex(r => r.id === id) : -1;
+  const opened = el("recipeForm").openedRecipe;
+  if (id && !asCopy && (idx === -1 || JSON.stringify(latest[idx]) !== opened)) {
+    showBookChoice(idx === -1 ? "Рецепт уже удалён" : "Рецепт уже изменился",
+      "Пока вы редактировали рецепт, книга обновилась. Можно сохранить ваши правки отдельно или продолжить редактирование.", [
+        { label: "Сохранить отдельной копией", style: "primary", run: () => {
+          closeModal(el("bookChoiceModal"));
+          saveRecipeForm(true);
+        } },
+        { label: "Вернуться к правкам", style: "secondary" }
+      ]);
+    return;
+  }
   data.updatedAt = new Date().toISOString();
-  const next = [...recipes];
+  const next = [...latest];
   let savedId;
-  if (idx !== -1) {
-    next[idx] = withIngredientVersion(recipes[idx], { ...recipes[idx], ...data });
+  if (id) {
+    const base = asCopy ? JSON.parse(opened) : latest[idx];
+    const changed = withIngredientVersion(base, { ...base, ...data });
+    const author = el("formAuthor");
+    if (!base.createdBy && !author.disabled && author.value) changed.createdBy = author.value;
     if (el("importReviewConfirmed")?.checked) {
-      next[idx].nutritionReview = { ...recipes[idx].nutritionReview, status: "reviewed" };
+      changed.nutritionReview = { ...base.nutritionReview, status: "reviewed" };
     }
-    savedId = id;
+    if (asCopy) {
+      savedId = newId("r");
+      const createdBy = author.disabled ? currentMemberId() : author.value || null;
+      next.push({ ...changed, id: savedId, title: data.title + " (копия)", createdBy });
+    } else {
+      savedId = id;
+      next[idx] = changed;
+    }
   } else {
     const newRecipe = { id: newId("r"), createdBy: currentMemberId(), ...data };
     next.push(newRecipe);

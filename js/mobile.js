@@ -7,6 +7,15 @@ const MOBILE_QUERY = window.matchMedia(`screen and (max-width: ${MOBILE_MAX_WIDT
 let listScrollY = 0;
 let openedRecipeId = null; // Только явный выбор, без восстановления из sessionStorage.
 let detailAnchor = null;
+let recipeMenuOrigin = null;
+
+function setRecipeMenuOrigin(origin) {
+  recipeMenuOrigin = origin;
+  const back = el("backToMenuBtn");
+  back.classList.toggle("hidden", !origin);
+  back.closest(".mobile-back").classList.toggle("from-menu", Boolean(origin));
+  el("backToListBtn").classList.toggle("hidden", Boolean(origin));
+}
 
 // --- История переходов ---
 // Каждое окно, лист, режим готовки и экран рецепта — отдельный шаг в истории
@@ -80,6 +89,10 @@ function onPopState() {
 // Уход с экрана рецепта не через «Назад» (например, другая вкладка) —
 // убираем его шаг из истории, чтобы «Назад» не упирался в пустой шаг.
 function leaveMobileDetail(restoreList = false) {
+  if (recipeMenuOrigin) {
+    if (activeView === "menu") restoreMenuDish(recipeMenuOrigin);
+    setRecipeMenuOrigin(null);
+  }
   openedRecipeId = null;
   detailAnchor = null;
   if (!document.body.classList.contains("mobile-detail")) return;
@@ -112,6 +125,11 @@ function revealEditingField(field) {
   const inset = frame.height < 130 ? 3 : 8;
   const top = frame.top + inset;
   const bottom = Math.min(frame.bottom, buttons?.getBoundingClientRect().top ?? frame.bottom) - inset;
+  if (field.id === "photoAmount" && document.body.classList.contains("kb-open")) {
+    const inputTop = field.getBoundingClientRect().top;
+    form.scrollTop += Math.round(inputTop - frame.top - 3);
+    return;
+  }
   const row = field.closest("#formIngredients tr, #tnIngredients tr, .portion-line")?.getBoundingClientRect();
   const target = row && row.height <= bottom - top ? row : field.getBoundingClientRect();
   if (target.height > bottom - top) return;
@@ -267,10 +285,16 @@ function initMobile() {
     else if (item.dataset.more === "sync") handleSyncClick();
   });
 
-  // Рецепт — отдельный экран: «Назад» телефона/браузера возвращает к списку.
-  el("backToListBtn").addEventListener("click", () => {
+  // При выборе тега карточка открывает отфильтрованный каталог,
+  // даже когда к рецепту пришли из меню.
+  const backFromDetail = () => {
     if (history.state && history.state.recipeDetail) history.back();
     else closeMobileDetail();
+  };
+  el("backToMenuBtn").addEventListener("click", backFromDetail);
+  el("backToListBtn").addEventListener("click", () => {
+    if (recipeMenuOrigin) setRecipeMenuOrigin(null);
+    backFromDetail();
   });
 
   // Лист фильтров.
@@ -394,11 +418,14 @@ function showRotatedRecipe() {
   restoreDetailPosition();
 }
 
-function openMobileDetail() {
+function openMobileDetail(menuOrigin = null) {
   if (!selectedId) return;
+  if (recipeMenuOrigin && recipeMenuOrigin.id !== selectedId) leaveMobileDetail();
+  if (menuOrigin) setRecipeMenuOrigin(menuOrigin);
   openedRecipeId = selectedId;
   detailAnchor = null;
-  if (!isMobile()) {
+  // При переходе из меню в каталоге тоже нужен один шаг истории.
+  if (!isMobile() && !recipeMenuOrigin) {
     listScrollY = null;
     if (history.state?.recipeDetail) history.replaceState({ recipeDetail: selectedId }, "");
     return;
@@ -417,11 +444,17 @@ function openMobileDetail() {
   // Фокус — на название рецепта: диктор узнаёт о смене экрана.
   const title = el("detailTitle");
   title.tabIndex = -1;
-  setTimeout(() => title.focus({ preventScroll: true }), 0);
+  setTimeout(() => {
+    if (activeView === "recipes" && openedRecipeId === selectedId) title.focus({ preventScroll: true });
+  }, 0);
 }
 
 function closeMobileDetail() {
   if (!document.body.classList.contains("mobile-detail")) return;
+  if (recipeMenuOrigin) {
+    setView("menu");
+    return;
+  }
   openedRecipeId = null;
   detailAnchor = null;
   document.body.classList.remove("mobile-detail");

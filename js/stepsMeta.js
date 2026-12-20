@@ -225,7 +225,8 @@ const INGREDIENT_STOPWORDS = new Set([
   "консервированный", "консервированная", "консервированные", "пшеничная", "белый", "белая", "бурый", "красная",
   "зеленый", "зеленая", "репчатый", "куриное", "вареная", "вареный", "темный", "молочный",
   "порошок", "натуральный", "обезжиренный", "твердый", "самоподнимающаяся", "стеблевой", "листовой",
-  "собственном", "соку", "грудка", "бедро", "ванильный", "пищевая", "сахарная", "соус"
+  "собственном", "соку", "грудка", "бедро", "ванильный", "пищевая", "сахарная", "соус",
+  "кокосовая", "кокосовое", "сливочный"
 ]);
 
 const norm = t => String(t || "").toLowerCase().replace(/ё/g, "е");
@@ -238,6 +239,11 @@ function wordStems(name) {
   const out = [];
   norm(name).replace(/\([^)]*\)/g, " ").split(/[^a-zа-я]+/).forEach(w => {
     if (w.length < 3 || INGREDIENT_STOPWORDS.has(w)) return;
+    // «Сливки» и «сливок», но не «сливочный сыр» или «сливы».
+    if (w === "сливки") {
+      out.push({ stem: "сливк", maxLen: 8 }, { stem: "сливок", maxLen: 6 });
+      return;
+    }
     if (w.length <= 4) {
       out.push({ stem: w.slice(0, 3), maxLen: w.length + 3 });
       return;
@@ -252,28 +258,65 @@ function wordStems(name) {
   return out;
 }
 
-// Возвращает индексы ингредиентов рецепта, упомянутых в тексте шага.
-function ingredientsInStep(text, ingredients) {
-  const words = norm(text).split(/[^a-zа-я]+/).filter(Boolean);
-  const found = [];
-  // «Сливочное масло» и «растительное масло» имеют общую основу.
-  // Уточнение рядом со словом «масло» относится только к этому виду.
-  const oilTypes = ["сливочн", "растительн", "оливков", "подсолнечн", "кокосов"];
-  const oilMentions = words.flatMap((w, index) => {
-    if (!/^масл(?:о|а|у|ом|е)$/.test(w)) return [];
-    return [oilTypes.find(t => words[index - 1]?.startsWith(t) || words[index + 1]?.startsWith(t))];
+// «Маслины» не масло. Уточнение ищем у самого существительного, иначе
+// «растительное масло и сливочный сыр» потребуют ещё и сливочное масло.
+const OIL_NOUN = /^(масл(?:о|а|у|ом|е|ам|ами|ах)|масел)$/;
+const OIL_KIND = /^(сливочн|растительн|оливков|подсолнечн|кокосов|чесночн|кунжутн|кукурузн|льнян|рапсов|горчичн|арахисов|топлен)(?:ое|ого|ому|ом|ым|ые|ых|ыми)$/;
+const oilKind = word => word === "гхи" || word === "авокадо" ? word : OIL_KIND.exec(word)?.[1];
+
+function oilMentions(words) {
+  const mentions = new Set();
+  const kinds = words.map(oilKind);
+  words.forEach((word, i) => {
+    if (!OIL_NOUN.test(word)) return;
+    const direction = kinds[i - 1] ? -1 : 1;
+    let j = i + direction;
+    if (!kinds[j]) mentions.add("");
+    // «Сливочное и растительное масло» — два вида, а «чесночное
+    // оливковое масло» — один. Обратный порядок слов тоже допустим.
+    while (kinds[j]) {
+      const type = [];
+      while (kinds[j]) {
+        type.push(kinds[j]);
+        j += direction;
+      }
+      mentions.add(type.sort().join(" "));
+      if (!["и", "или", ","].includes(words[j])) break;
+      // «Масло сливочное и кокосовое молоко» не содержит кокосового масла.
+      if (direction === 1 && words[j + 2] && /^[a-zа-я]/.test(words[j + 2])) break;
+      j += direction;
+    }
   });
+  return mentions;
+}
+
+function oilProduct(name) {
+  const words = norm(name).replace(/\([^)]*\)/g, " ").split(/[^a-zа-я]+/);
+  return words.includes("масло") ? words.map(oilKind).filter(Boolean).sort().join(" ") : null;
+}
+
+// Возвращает индексы ингредиентов рецепта, упомянутых в тексте шага.
+function ingredientsInStep(text, ingredients, { forStep = false } = {}) {
+  const tokens = norm(text).match(/[a-zа-я]+|[,.;:!?]/g) || [];
+  const oils = (ingredients || []).map(ing => oilProduct(ing.product));
+  const mentions = oilMentions(tokens);
+  const types = new Set(oils.filter(type => type !== null));
+  // На шаге с несколькими маслами не угадываем вид. Голосовой запрос
+  // «сколько масла» по-прежнему перечисляет все подходящие строки.
+  const generic = mentions.has("") && (!forStep || types.size === 1);
+  const words = tokens.filter(w => !OIL_KIND.test(w));
+  const found = [];
   (ingredients || []).forEach((ing, i) => {
     if (Array.isArray(ing.cookUses) && ing.cookUses.includes(text)) {
       found.push(i);
       return;
     }
-    const stems = wordStems(ing.product);
-    if (oilMentions.length && stems.some(s => s.stem === "масл")) {
-      const type = oilTypes.find(t => norm(ing.product).includes(t));
-      if (type && !oilMentions.some(value => !value || value === type) &&
-          !words.some(w => w.startsWith(type))) return;
+    if (oils[i] !== null) {
+      if (generic || (oils[i] && mentions.has(oils[i])) ||
+          (!oils[i] && types.size === 1 && mentions.size)) found.push(i);
+      return;
     }
+    const stems = wordStems(ing.product);
     if (stems.some(({ stem, maxLen }) => words.some(w => w.startsWith(stem) && w.length <= maxLen))) found.push(i);
   });
   return found;
@@ -292,7 +335,7 @@ function ingredientAt(ing, step) {
 }
 
 function stepIngredientIndices(step, ingredients) {
-  const inferred = new Set(ingredientsInStep(step.text, ingredients));
+  const inferred = new Set(ingredientsInStep(step.text, ingredients, { forStep: true }));
   return (ingredients || []).flatMap((ing, i) =>
     (Array.isArray(ing.stepAmounts) ? portionAt(ing, step) : inferred.has(i)) ? [i] : []);
 }

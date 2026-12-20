@@ -133,10 +133,36 @@ function handleExport() {
   downloadJson(buildExport(recipes), exportFilename());
 }
 
+// Escape, жест и нажатие по фону всегда отменяют выбор. При повторном
+// вопросе не добавляем шаг в истории браузера.
+function showBookChoice(title, message, choices) {
+  const modal = el("bookChoiceModal");
+  el("bookChoiceTitle").textContent = title;
+  el("bookChoiceMessage").textContent = message;
+  el("bookChoiceActions").replaceChildren(...choices.map(({ label, style, run }) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-" + style;
+    button.textContent = label;
+    button.addEventListener("click", run || (() => closeModal(modal)));
+    return button;
+  }));
+  if (modal.classList.contains("hidden")) openModal(modal);
+  else {
+    const content = modal.querySelector(".modal-content");
+    content.scrollTop = 0;
+    content.focus({ preventScroll: true });
+  }
+}
+
+let pendingBookFile;
 function handleImportFile(file) {
   if (!file) return;
-  const reader = new FileReader();
+  pendingBookFile?.abort();
+  const reader = pendingBookFile = new FileReader();
+  reader.onloadend = () => { if (pendingBookFile === reader) pendingBookFile = null; };
   reader.onload = () => {
+    if (visibleModals().at(-1) !== el("settingsModal")) return;
     let imported;
     try {
       imported = parseImport(String(reader.result));
@@ -145,30 +171,46 @@ function handleImportFile(file) {
       return;
     }
 
-    const productCount = imported.customProducts.length;
-    const merge = confirm(
-      `В файле: ${recipeWord(imported.recipes.length)}, ` +
-      `${productCount} ${plural(productCount, "свой продукт", "своих продукта", "своих продуктов")}.\n\n` +
-      `«ОК» — добавить к текущей книге (сейчас ${recipeWord(recipes.length)}).\n` +
-      `«Отмена» — заменить книгу содержимым файла.`
-    );
+    const revision = Object.values(STORAGE_KEYS).map(key => [key, localStorage.getItem(key)]);
+    const current = readJson(STORAGE_KEYS.recipes, recipes);
+    const count = imported.customProducts.length;
+    const products = count ? ` и ${count} ${plural(count, "свой продукт", "своих продукта", "своих продуктов")}` : "";
+    const summary = `В файле ${recipeWord(imported.recipes.length)}${products}. В книге сейчас ${recipeWord(current.length)}.`;
 
-    if (!merge && !confirm(
-      "Заменить книгу целиком?\n\nТекущие рецепты, продукты и разделы из файла будут заменены. " +
-      (imported.menu ? "Меню восстановится из файла. " : "В этом файле нет меню. Текущее меню очистится. ") +
-      "Чтобы оставить резервную копию, сначала нажмите «Экспорт»."
-    )) return;
+    function apply(mode) {
+      // Пока читали предупреждение, могла прийти новая версия из облака.
+      closeModal(el("bookChoiceModal"));
+      if (revision.some(([key, value]) => localStorage.getItem(key) !== value)) {
+        alert("Книга изменилась в другом окне или на другом устройстве. Загрузите файл ещё раз. Импорт отменён.");
+        return;
+      }
+      const next = applyImport(current, imported, mode);
+      if (!next) return;
+      recipes = next;
+      if (mode === "replace") selectedId = null;
+      menuItems = loadMenu();
+      updateProfileChip();
+      renderMemberList();
+      render();
+      alert(mode === "merge" ? `Добавлено ${recipeWord(recipes.length - current.length)}.` : "Книга заменена.");
+    }
 
-    const before = recipes.length;
-    const next = applyImport(recipes, imported, merge ? "merge" : "replace");
-    if (!next) return;
-    recipes = next;
-    if (!merge) selectedId = null;
-    menuItems = loadMenu();
-    updateProfileChip();
-    renderMemberList();
-    render();
-    alert(merge ? `Добавлено ${recipeWord(recipes.length - before)}.` : "Книга заменена.");
+    function replace() {
+      const menu = imported.menu ? "Меню восстановится из файла." : "В файле нет меню. Текущее меню очистится.";
+      showBookChoice("Заменить книгу целиком?",
+        `Файл заменит ваши рецепты, продукты и другие разделы, которые в нём есть. ${menu} ` +
+        "Чтобы сохранить копию, нажмите «Отмена», затем «Экспорт в файл».",
+        [
+          { label: "Отмена", style: "secondary" },
+          { label: "Да, заменить книгу", style: "danger", run: () => apply("replace") }
+        ]);
+    }
+
+    showBookChoice("Как загрузить книгу?", summary + " При добавлении ваши рецепты сохранятся.", [
+      { label: "Добавить к моей книге", style: "primary", run: () => apply("merge") },
+      { label: "Заменить книгу", style: "danger", run: replace },
+      { label: "Отмена", style: "secondary" }
+    ]);
   };
   reader.onerror = () => alert("Не удалось прочитать файл книги.");
   reader.readAsText(file);
@@ -276,6 +318,17 @@ function setupModal(modal) {
     } else if (!wasHidden && hidden) {
       document.body.classList.toggle("modal-open", visibleModals().length > 0);
       if (typeof overlayClosed === "function") overlayClosed();
+      if (modal.id === "settingsModal") pendingBookFile?.abort();
+      if (modal.id === "recipeModal") delete el("recipeForm").openedRecipe;
+      if (modal.id === "bookChoiceModal") {
+        // Отпускаем обработчики вместе с разобранным файлом и снимком книги.
+        el("bookChoiceActions").replaceChildren();
+        const owner = visibleModals().at(-1);
+        if (owner) {
+          const target = owner.contains(modal._opener) ? modal._opener : owner.querySelector(".modal-content");
+          target.focus({ preventScroll: true });
+        }
+      }
       if (!visibleModals().length && modal._opener?.isConnected) modal._opener.focus({ preventScroll: true });
     }
     wasHidden = hidden;

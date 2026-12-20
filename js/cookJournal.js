@@ -193,8 +193,8 @@ function publishCookIngredients(button) {
 }
 
 // Личные записи остаются в браузере и не входят в экспорт семейной книги.
-function cookLogKey(recipeId) {
-  return "recipes.cookLog." + JSON.stringify([cookOwner(), recipeId]);
+function cookLogKey(recipeId, owner = cookOwner()) {
+  return "recipes.cookLog." + JSON.stringify([owner, recipeId]);
 }
 
 function cookLog(recipeId) {
@@ -389,11 +389,165 @@ function renderCookHistory(recipe) {
 }
 
 function initCookJournal() {
+  initCookBackup();
   // При перезагрузке страницы с незаконченной оценкой вернём и введённый текст.
   el("cookBody").addEventListener("input", () => {
     if (!cook?.review || cook.editingResult) return;
     const state = structuredClone(cook.state);
     state.session.feedback = readCookFeedback();
     commitCook(state);
+  });
+}
+
+// Этот файл намеренно не входит ни в снимок облака, ни в копию общей книги.
+// В качестве владельца используем неизменяемый id профиля. У гостя он равен null.
+function initCookBackup() {
+  const format = "recipes-cook-diary";
+  const picker = el("cookBackupFile");
+  const displayedOwner = () => el("cookBackupOwner").dataset.owner || null;
+  const ownerLabel = () => el("cookBackupOwner").textContent;
+  const ready = owner => !cook && !el("settingsModal").classList.contains("hidden") &&
+    displayedOwner() === owner && currentMemberId() === owner;
+  const stale = () => alert("Данные изменились. Откройте настройки заново и проверьте, кто выбран.");
+  const count = n => n + " " + plural(n, "запись", "записи", "записей");
+
+  // При повторе состав из дневника можно по отдельной команде сделать
+  // основным. Проверяем его так же, как историческую версию в самой книге.
+  function validEntry(entry) {
+    const text = s => typeof s === "string";
+    const score = n => n == null || (Number.isInteger(n) && n >= 1 && n <= 5);
+    if (!Number.isSafeInteger(entry.at) || !Number.isFinite(new Date(entry.at).getTime()) ||
+        !score(entry.taste) || !score(entry.juice) || !text(entry.note) ||
+        !bookList(entry.labels, text) ||
+        !bookList(entry.spent, n => Number.isSafeInteger(n) && n >= 0) ||
+        entry.spent.length !== Math.max(1, entry.labels.length)) return false;
+    const at = new Date(entry.at).toISOString();
+    return validIngredientHistory({ ingredientVersionId: "result", ingredientVersions: [
+      { id: "base", at, ingredients: entry.base, yieldGrams: entry.baseYield },
+      { id: "result", at, ingredients: entry.ingredients }
+    ] });
+  }
+
+  // Только поля, которые формирует дневник. Произвольные свойства из
+  // внешнего файла не должны переходить в рабочий состав при повторе.
+  function cleanIngredient({ product, unit, amount, sourceAmount, waste, cookUses, stepAmounts }) {
+    return { product, unit, amount, sourceAmount, waste, cookUses,
+      stepAmounts: stepAmounts?.map(({ stepId, amount }) => ({ stepId, amount })) };
+  }
+
+  function cleanLog(log) {
+    if (!bookRows(log, validEntry)) throw new Error("Повреждён дневник");
+    return log.map(({ id, at, spent, labels, ingredients, base, baseYield, taste, juice, note }) =>
+      ({ id, at, spent, labels, ingredients: ingredients.map(cleanIngredient),
+        base: base.map(cleanIngredient), baseYield, taste, juice, note }));
+  }
+
+  // В старой книге могло сохраниться «1/2» в самом количестве. Только
+  // для местных записей приводим такие дроби к числу в копии состава.
+  // Исходный дневник и правила проверки входящего файла не меняем.
+  function localEntry(entry) {
+    const normalize = item => {
+      const { amount } = item;
+      if (typeof amount !== "string" || Number.isFinite(ingredientNumber(amount))) return item;
+      const number = parseAmount(amount);
+      if (!Number.isFinite(number)) return item;
+      return { ...item, amount: number, sourceAmount: item.sourceAmount ?? amount };
+    };
+    return { ...entry, base: entry.base.map(normalize), ingredients: entry.ingredients.map(normalize) };
+  }
+
+  function makeBackup(owner) {
+    const logs = [];
+    // Удалённое блюдо могло остаться в дневнике. Включаем и эти записи,
+    // чтобы их можно было вернуть после восстановления исходной книги.
+    const prefix = "recipes.cookLog.";
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix)) continue;
+      const ids = JSON.parse(key.slice(prefix.length));
+      if (!Array.isArray(ids) || ids[0] !== owner || !bookId(ids[1]) || key !== cookLogKey(ids[1], owner)) continue;
+      const entries = cleanLog(JSON.parse(localStorage.getItem(key)).map(localEntry));
+      if (entries.length) logs.push({ id: ids[1], entries });
+    }
+    return { format, version: 1, owner, logs };
+  }
+
+  el("cookBackupSave").addEventListener("click", () => {
+    const owner = displayedOwner();
+    try {
+      if (!ready(owner)) return stale();
+      const data = makeBackup(owner);
+      const n = data.logs.reduce((sum, log) => sum + log.entries.length, 0);
+      if (!n) return alert("Здесь ещё нет завершённых готовок. Сохраните результат приготовления в дневнике.");
+      if (!confirm(ownerLabel() + ".\n\nСкачать " + count(n) + " с личными заметками? Файл можно прочитать без пароля.")) return;
+      if (!ready(owner)) return stale();
+      downloadJson(data, exportFilename().replace("recipes-", "diary-"));
+    } catch {
+      alert("Не удалось создать копию. Проверьте записи в дневнике и доступ к хранилищу браузера.");
+    }
+  });
+
+  function prepare(logs, owner) {
+    const source = localStorage.getItem(STORAGE_KEYS.recipes);
+    const existing = new Set((source === null ? recipes : JSON.parse(source)).map(r => r.id));
+    const before = new Map([[STORAGE_KEYS.recipes, source]]);
+    const changes = {};
+    let added = 0, repeated = 0, missing = 0;
+    if (!bookRows(logs)) throw new Error("Неизвестный список рецептов");
+    for (const { id, entries } of logs) {
+      const rows = cleanLog(entries);
+      if (!existing.has(id)) { missing += rows.length; continue; }
+      const key = cookLogKey(id, owner);
+      const raw = localStorage.getItem(key);
+      before.set(key, raw);
+      const saved = raw === null ? [] : JSON.parse(raw);
+      if (!bookRows(saved, entry => validEntry(localEntry(entry)))) throw new Error("Повреждён местный дневник");
+      const seen = new Set(saved.map(entry => entry.id));
+      const fresh = rows.filter(entry => !seen.has(entry.id));
+      repeated += rows.length - fresh.length;
+      if (!fresh.length) continue;
+      added += fresh.length;
+      changes[key] = JSON.stringify([...saved, ...fresh].sort((a, b) => b.at - a.at));
+    }
+    const summary = (repeated ? "\nУже в дневнике · " + repeated : "") +
+      (missing ? "\nНет рецепта в книге · " + missing + ". Сначала верните исходные рецепты." : "");
+    return { added, summary, before, changes };
+  }
+
+  el("cookBackupLoad").addEventListener("click", () => picker.click());
+  // Выбор файла не меняет текст формы добавления профиля. У неё свой
+  // признак несохранённых изменений на всём окне настроек.
+  picker.addEventListener("input", event => event.stopPropagation());
+  picker.addEventListener("change", async () => {
+    const owner = displayedOwner();
+    const file = picker.files[0];
+    picker.value = "";
+    if (!file) return;
+    let plan;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!ready(owner)) return stale();
+      if (data?.format !== format || data.version !== 1) {
+        return alert("Выберите файл, который вы получили по кнопке «Скачать дневник». Копию книги открывайте в разделе «Книга».");
+      }
+      if (data.owner !== owner) {
+        return alert("Дневник относится к другому профилю. Откройте исходную книгу и выберите того же человека.");
+      }
+      plan = prepare(data.logs, owner);
+    } catch {
+      return alert("Не удалось проверить записи. Выберите исправную копию дневника. Данные не изменились.");
+    }
+    if (!plan.added) return alert("Новых записей нет." + plan.summary);
+    if (!confirm(ownerLabel() + ".\n\nДобавить " + count(plan.added) + "?" + plan.summary +
+        "\n\nСуществующие записи и оценки останутся без изменений.")) return;
+    try {
+      if (!ready(owner) || [...plan.before].some(([key, old]) => localStorage.getItem(key) !== old)) return stale();
+      writeStorageBatch(plan.changes);
+    } catch {
+      return alert("Не удалось восстановить дневник. Освободите место в браузере и попробуйте ещё раз.");
+    }
+    const selected = recipes.find(r => r.id === selectedId);
+    if (selected) renderCookHistory(selected);
+    alert("Дневник восстановлен. Новых записей — " + plan.added + ".");
   });
 }

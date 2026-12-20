@@ -245,3 +245,8 @@ body.kb-open .cook-review .cook-body { margin-bottom: 0; }
   .cook-watch { flex: 1; gap: .25rem; flex-wrap: wrap; }
   .cook-watch .btn { font-size: .94rem; }
 }
+#cookBackup { overflow-wrap: anywhere; }
+#cookBackup .chip-row { margin-block: .65rem; }
+#cookBackup .btn { flex: 1 1 12rem; min-height: 48px; white-space: normal; font-size: 1rem; }
+#cookBackup .hint, #cookBackup h3 { font-size: 1rem; }
+#cookBackupOwner { margin-bottom: .35rem; font-weight: 600; }

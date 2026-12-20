@@ -1,6 +1,6 @@
 // Кухонные таймеры: запускаются из шага рецепта, идут параллельно, видны
-// плашкой внизу экрана на любой странице и переживают перезагрузку (хранится
-// время окончания). По окончании — звук, вибрация и мигающая плашка.
+// плашкой внизу экрана. Храним время окончания. Если постоянная запись
+// недоступна, пробуем сохранить изменения в пределах этой вкладки.
 //
 // Когда приложение свёрнуто или телефон заблокирован, помогают системные
 // уведомления: при уходе с экрана показываем, во сколько таймер закончится,
@@ -11,24 +11,116 @@
 // блокировки — главная гарантия, а сигнал может прийти с опозданием.
 
 const TIMERS_KEY = "recipes.timers";
+const TIMERS_RECOVERY_KEY = "recipes.timers.pending";
+const TIMERS_TAB_ONLY = "Сохранено только во вкладке.";
 let timers = [];
 let timerTick = null;
 let audioCtx = null;
+let timerBase = [];
+let timerWarning = "";
+let timerReadFailed = false;
+let timerPending = "";
+
+function validTimers(list) {
+  const seen = new Set();
+  return list.filter(t => {
+    if (!t || typeof t.id !== "string" || !/^tm-[\w-]+$/.test(t.id) || seen.has(t.id) ||
+        typeof t.label !== "string" || !Number.isSafeInteger(t.endsAt) ||
+        !Number.isSafeInteger(t.total) || t.total <= 0 ||
+        (t.done != null && typeof t.done !== "boolean") ||
+        (t.pausedLeft !== null && !(Number.isFinite(t.pausedLeft) && t.pausedLeft >= 0))) return false;
+    seen.add(t.id);
+    return true;
+  });
+}
+
+function readTimers() {
+  let raw;
+  try { raw = localStorage.getItem(TIMERS_KEY); }
+  catch { timerReadFailed = true; return null; }
+  timerReadFailed = false;
+  if (raw === null) return [];
+  let saved;
+  try { saved = JSON.parse(raw); } catch { saved = null; }
+  const rows = Array.isArray(saved) ? validTimers(saved) : [];
+  if (!Array.isArray(saved) || rows.length !== saved.length) {
+    timerWarning = "Таймеры повреждены. Проверьте время.";
+  }
+  return rows;
+}
+
+// Учитываем изменения другой вкладки, даже если событие storage ещё в очереди.
+// Отсутствие прежде известного таймера означает его отмену. Время последнего
+// звука не меняет срок и не должно мешать восстановить паузу.
+function mergeTimerChanges(saved) {
+  const base = new Map(timerBase.map(t => [t.id, t]));
+  const next = new Map(timers.map(t => [t.id, t]));
+  const result = new Map(saved.map(t => [t.id, t]));
+  const same = (a, b) => a === b || (a && b && a.endsAt === b.endsAt &&
+    a.pausedLeft === b.pausedLeft && a.total === b.total && !!a.done === !!b.done);
+  for (const id of new Set([...base.keys(), ...next.keys()])) {
+    const old = base.get(id), edit = next.get(id), current = result.get(id);
+    if (same(old, edit) || same(edit, current)) continue;
+    if (!same(old, current)) {
+      timerWarning = "Таймер изменён в другой вкладке. Проверьте время.";
+    } else if (edit) result.set(id, edit);
+    else result.delete(id);
+  }
+  timers = [...result.values()];
+}
 
 function loadTimers() {
+  if (timerPending) return saveTimers();
+  const saved = readTimers();
+  if (saved === null) return;
+  timerBase = saved;
+  timers = saved.map(t => ({ ...t }));
+}
+
+function restoreTimerChanges() {
+  let raw;
+  try { raw = sessionStorage.getItem(TIMERS_RECOVERY_KEY); } catch { return; }
+  if (raw === null) return;
   try {
-    const saved = JSON.parse(localStorage.getItem(TIMERS_KEY) || "[]");
-    timers = Array.isArray(saved) ? saved.filter(t => t && typeof t.id === "string" && /^tm-[\w-]+$/.test(t.id)
-      && typeof t.label === "string" && Number.isFinite(t.endsAt) && t.total > 0 && Number.isFinite(t.total)
-      && (t.pausedLeft === null || (Number.isFinite(t.pausedLeft) && t.pausedLeft >= 0))) : [];
-  } catch { timers = []; }
+    const { base, next } = JSON.parse(raw);
+    if (validTimers(base).length !== base.length || validTimers(next).length !== next.length) throw Error();
+    timerBase = base;
+    timers = next;
+    timerPending = TIMERS_TAB_ONLY;
+  } catch {
+    timerWarning = "Не удалось восстановить изменения. Проверьте таймеры.";
+    try { sessionStorage.removeItem(TIMERS_RECOVERY_KEY); } catch {}
+  }
 }
 
 function saveTimers() {
-  try { localStorage.setItem(TIMERS_KEY, JSON.stringify(timers)); } catch {}
+  const saved = readTimers();
+  if (saved !== null) {
+    mergeTimerChanges(saved);
+    timerBase = saved.map(t => ({ ...t }));
+    try {
+      // Удалить последний таймер обычно можно даже при исчерпанной квоте.
+      if (!timers.length) localStorage.removeItem(TIMERS_KEY);
+      else localStorage.setItem(TIMERS_KEY, JSON.stringify(timers));
+      timerBase = timers.map(t => ({ ...t }));
+      if (timerPending) {
+        try { sessionStorage.removeItem(TIMERS_RECOVERY_KEY); } catch {}
+      }
+      timerPending = "";
+      return;
+    } catch { /* Сохраняем ещё не записанные изменения ниже. */ }
+  }
+  try {
+    sessionStorage.setItem(TIMERS_RECOVERY_KEY, JSON.stringify({ base: timerBase, next: timers }));
+    timerPending = TIMERS_TAB_ONLY;
+  } catch {
+    try { sessionStorage.removeItem(TIMERS_RECOVERY_KEY); } catch {}
+    timerPending = "Не сохранено. Не обновляйте страницу.";
+  }
 }
 
 function initTimers() {
+  restoreTimerChanges();
   loadTimers();
   const bar = document.createElement("div");
   bar.id = "timerBar";
@@ -44,19 +136,28 @@ function initTimers() {
   document.addEventListener("pointerdown", unlockAudio, { once: true });
   renderTimers();
   if (timers.length) startTicking();
-  // В фоновой вкладке интервалы замедляются — при возврате сразу проверяем.
+  // Сначала проверяем, не изменили ли время на другом экране, затем звоним.
+  function refreshTimers() {
+    loadTimers();
+    renderTimers();
+    tickTimers();
+    if (timers.length) startTicking();
+  }
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       closeNotifications();
-      tickTimers();
+      refreshTimers();
     } else {
+      if (timerPending) saveTimers();
       notifyRunning();
     }
   });
+  window.addEventListener("pageshow", e => { if (e.persisted) refreshTimers(); });
+  window.addEventListener("pagehide", () => { if (timerPending) saveTimers(); });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   // Таймеры, запущенные в другой вкладке, подхватываем.
   window.addEventListener("storage", e => {
-    if (e.key === TIMERS_KEY) { loadTimers(); renderTimers(); if (timers.length) startTicking(); }
+    if (e.key === TIMERS_KEY || e.key === null) refreshTimers();
   });
 }
 
@@ -89,13 +190,16 @@ function startTicking() {
 // Раз в секунду: обновляем цифры, а сработавшие таймеры звенят каждые
 // 8 секунд, пока их не выключат — одиночный сигнал на кухне легко пропустить.
 function tickTimers() {
-  let structural = false;
   const now = Date.now();
+  // В фоне тик может прийти раньше события storage об отмене или паузе.
+  const due = timers.some(t => !t.done && t.pausedLeft === null && now >= t.endsAt);
+  if (due) loadTimers();
+  let completed = false;
   timers.forEach(t => {
     if (!t.done && t.pausedLeft === null && now >= t.endsAt) {
       t.done = true;
       t.lastRing = 0;
-      structural = true;
+      completed = true;
       announce(`Готово: ${t.label}`);
       notifyDone(t);
     }
@@ -104,8 +208,8 @@ function tickTimers() {
       ring();
     }
   });
-  if (structural) {
-    saveTimers();
+  if (due) {
+    if (completed) saveTimers();
     renderTimers();
   } else {
     updateTimerClocks();
@@ -117,7 +221,7 @@ function tickTimers() {
 }
 
 function ring() {
-  if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]);
+  try { navigator.vibrate?.([400, 200, 400, 200, 400]); } catch {}
   try {
     unlockAudio();
     if (audioCtx) {
@@ -156,11 +260,16 @@ function clock(ms) {
 function renderTimers() {
   const bar = el("timerBar");
   if (!bar) return;
-  bar.classList.toggle("hidden", timers.length === 0);
+  const warning = timerPending || (timerReadFailed ? "Не удалось прочитать таймеры." : timerWarning);
+  bar.classList.toggle("hidden", timers.length === 0 && !warning);
   bar.classList.toggle("timer-ringing", timers.some(t => t.done));
   const focused = document.activeElement && bar.contains(document.activeElement)
     ? { id: document.activeElement.dataset.id, act: document.activeElement.dataset.timer } : null;
-  bar.innerHTML = timers.map(t => `
+  const notice = warning ? `<div class="timer-warning">
+    <span role="alert">${warning}</span>
+    <button type="button" class="btn btn-secondary" data-timer="retry">${timerPending || timerReadFailed ? "Повторить" : "Понятно"}</button>
+  </div>` : "";
+  bar.innerHTML = notice + timers.map(t => `
     <div class="timer${t.done ? " timer-done" : ""}" data-timer-id="${t.id}">
       <span class="timer-clock">${t.done ? "Готово!" : clock(timerLeft(t))}</span>
       <span class="timer-label">${esc(t.label)}</span>
@@ -169,7 +278,8 @@ function renderTimers() {
       <button type="button" class="btn-icon timer-btn" data-timer="close" data-id="${t.id}" aria-label="${t.done ? "Выключить" : "Отменить"}: ${esc(t.label)}">✕</button>
     </div>`).join("");
   if (focused) {
-    const again = bar.querySelector(`[data-id="${focused.id}"][data-timer="${focused.act}"]`) || bar.querySelector(`[data-id="${focused.id}"]`);
+    const again = !focused.id ? bar.querySelector("[data-timer]") :
+      bar.querySelector(`[data-id="${focused.id}"][data-timer="${focused.act}"]`) || bar.querySelector(`[data-id="${focused.id}"]`);
     if (again) again.focus();
   }
   // Высота плашки — чтобы низ страницы и режима готовки не прятался под ней.
@@ -178,7 +288,7 @@ function renderTimers() {
 }
 
 function syncTimerHeight(bar) {
-  document.body.style.setProperty("--timers-h", timers.length ? bar.offsetHeight + 16 + "px" : "0px");
+  document.body.style.setProperty("--timers-h", bar.offsetHeight ? bar.offsetHeight + 16 + "px" : "0px");
 }
 
 function updateTimerClocks() {
@@ -193,6 +303,15 @@ function updateTimerClocks() {
 function onTimerBarClick(e) {
   const btn = e.target.closest("[data-timer]");
   if (!btn) return;
+  if (btn.dataset.timer === "retry") {
+    if (timerPending || timerReadFailed) {
+      loadTimers();
+      if (timers.length) startTicking();
+      if (!timerPending && !timerReadFailed) announce("Таймеры обновлены");
+    } else timerWarning = "";
+    renderTimers();
+    return;
+  }
   const t = timers.find(x => x.id === btn.dataset.id);
   if (!t) return;
   switch (btn.dataset.timer) {
@@ -213,11 +332,11 @@ function onTimerBarClick(e) {
 
 // Разрешение спрашиваем при первом запуске таймера — в ответ на нажатие,
 // иначе браузер не покажет запрос. Отказ браузер запоминает сам.
-function askNotifyPermission() {
-  if (!("Notification" in window) || Notification.permission !== "default") return;
-  Notification.requestPermission().then(p => {
-    if (p === "granted") announce("Уведомления таймеров включены");
-  }).catch(() => {});
+async function askNotifyPermission() {
+  try {
+    if (!("Notification" in window) || Notification.permission !== "default") return;
+    if (await Notification.requestPermission() === "granted") announce("Уведомления таймеров включены");
+  } catch { /* Отказ в уведомлениях не должен прерывать сам отсчёт. */ }
 }
 
 async function showNotice(title, options) {

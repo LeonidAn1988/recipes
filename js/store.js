@@ -540,6 +540,7 @@ function isValidRecipe(r) {
     (r.tags == null || bookList(r.tags, bookString)) &&
     (r.method == null || (typeof r.method === "string" && !(r.method in Object.prototype))) &&
     (r.video == null || typeof r.video === "string") &&
+    (r.sourceNote == null || typeof r.sourceNote === "string") &&
     (!Array.isArray(r.source) || r.source.every(bookObject)) &&
     (r.nutritionReview?.notes == null || Array.isArray(r.nutritionReview.notes));
 }

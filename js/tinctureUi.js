@@ -102,7 +102,23 @@ function initTincturesUi() {
         <label>Настаивать, дней <input type="text" id="btInfuse" inputmode="numeric" required></label>
         <label>Отдых, дней <input type="text" id="btRest" inputmode="numeric"></label>
       </div>
-      <p class="hint" id="btDates"></p>
+      <fieldset class="form-block" id="btMarks" hidden>
+        <legend>Отметки и фактические даты</legend>
+        <p class="hint">Снимите ошибочную отметку или исправьте дату. Затем нажмите «Сохранить».</p>
+        <label style="display:flex;align-items:center;gap:.6rem;min-height:44px">
+          <input type="checkbox" id="btStrained" style="width:1.25rem;height:1.25rem;margin:0"> Процежена
+        </label>
+        <label>Дата процеживания <input type="date" id="btStrainedOn"></label>
+        <label style="display:flex;align-items:center;gap:.6rem;min-height:44px">
+          <input type="checkbox" id="btFinished" style="width:1.25rem;height:1.25rem;margin:0"> Выпита
+        </label>
+        <label>Когда выпита <input type="date" id="btFinishedOn"></label>
+        <details id="btHistory">
+          <summary>Прежние отметки</summary>
+          <ul></ul>
+        </details>
+      </fieldset>
+      <p class="hint" id="btDates" role="status"></p>
       <label>Заметки <textarea id="btNotes" rows="2"></textarea></label>
       <div class="modal-actions">
         <span class="spacer"></span>
@@ -123,7 +139,14 @@ function initTincturesUi() {
   el("tnAddIngredient").addEventListener("click", () => addTinctureIngredientRow());
   el("tinctureForm").addEventListener("submit", saveTinctureRecipe);
   el("bottleForm").addEventListener("submit", saveBottle);
-  ["btStart", "btInfuse", "btRest"].forEach(id => el(id).addEventListener("input", updateBottleDates));
+  ["btStart", "btInfuse", "btRest", "btStrainedOn", "btFinishedOn"].forEach(id =>
+    el(id).addEventListener("input", updateBottleDates));
+  for (const id of ["btStrained", "btFinished"]) {
+    el(id).addEventListener("change", () => {
+      if (el(id).checked && !el(id + "On").value) el(id + "On").value = todayIso();
+      updateBottleDates();
+    });
+  }
 
   // Кнопки внутри раздела — делегированием: раздел перерисовывается целиком.
   el("tincturesPage").addEventListener("click", onTincturePageClick);
@@ -221,6 +244,8 @@ function bottleItem(b, today) {
     b.volume ? `${formatAmount(b.volume)} мл` : "",
     b.abv ? `${formatAmount(b.abv)} %` : "",
     `заложена ${ruDate(b.startDate)}`,
+    b.strained && addDays(b.strainedOn, 0) ? `процежена ${ruDate(b.strainedOn)}` : "",
+    b.finished && addDays(b.finishedOn, 0) ? `выпита ${ruDate(b.finishedOn)}` : "",
     stage === "infusing" || stage === "strain-due" ? `процедить ${ruDate(strain)}` : "",
     stage !== "finished" && stage !== "ready" ? `готова ${ruDate(ready)}` : ""
   ].filter(Boolean).join(" · ");
@@ -327,11 +352,14 @@ function onTincturePageClick(e) {
     case "finished": {
       const b = data.bottles.find(x => x.id === id);
       if (!b) return;
-      const question = btn.dataset.act === "strained" ? `Отметить «${b.title}» процеженной сегодня?` : `Отметить «${b.title}» выпитой?`;
+      if (b.finished || b[btn.dataset.act]) return;
+      if (b.startDate > todayIso() || (b.strained && b.strainedOn > todayIso())) {
+        return alert("Проверьте даты в записи. Отметку нельзя поставить раньше предыдущего события.");
+      }
+      const question = btn.dataset.act === "strained" ? `Отметить «${b.title}» процеженной сегодня?` : `Отметить «${b.title}» выпитой сегодня?`;
       if (!confirm(question)) return;
-      b[btn.dataset.act] = true;
-      if (btn.dataset.act === "strained") b.strainedOn = todayIso();
       b.updatedAt = new Date().toISOString();
+      changeBottleMarks(b, { [btn.dataset.act]: true, [btn.dataset.act + "On"]: todayIso() });
       break;
     }
     case "del-bottle": {
@@ -456,6 +484,15 @@ function saveTinctureRecipe(e) {
 
 // --- Форма бутылки ---
 
+function changeBottleMarks(bottle, marks) {
+  const { strained, strainedOn, finished, finishedOn, statusHistory } = bottle;
+  const before = { strained: !!strained, strainedOn, finished: !!finished, finishedOn };
+  if (!Object.keys(marks).some(key => before[key] !== marks[key])) return;
+  bottle.statusHistory = [...(Array.isArray(statusHistory) ? statusHistory : []),
+    { changedAt: bottle.updatedAt, ...before }];
+  Object.assign(bottle, marks);
+}
+
 function openBottleForm(recipe, bottle) {
   const form = el("bottleForm");
   form.reset();
@@ -473,21 +510,48 @@ function openBottleForm(recipe, bottle) {
   el("btInfuse").value = bottle ? src.infuseDays : recipe?.infuseDays ?? "";
   el("btRest").value = bottle ? src.restDays : recipe ? recipe.restDays || "" : "";
   el("btNotes").value = bottle ? src.notes || "" : "";
+  form.originalBottle = JSON.stringify(bottle);
+  el("btMarks").hidden = !bottle;
+  for (const key of ["strained", "finished"]) {
+    const id = key === "strained" ? "btStrained" : "btFinished";
+    el(id).checked = !!src[key];
+    el(id + "On").value = src[key] && src[key + "On"] || "";
+    // У старых записей фактическая дата могла отсутствовать.
+    el(id + "On").required = !src[key] || !!src[key + "On"];
+  }
+  const history = el("btHistory");
+  history.open = false;
+  const entries = Array.isArray(src.statusHistory) ? src.statusHistory : [];
+  history.hidden = !entries.length;
+  history.querySelector("ul").replaceChildren(...entries.slice().reverse().map(entry => {
+    const line = document.createElement("li");
+    const date = key => ruDate(addDays(entry?.[key], 0));
+    const marks = [entry?.strained && "процежена " + date("strainedOn"),
+      entry?.finished && "выпита " + date("finishedOn")].filter(Boolean).join(", ");
+    const changed = new Date(entry?.changedAt);
+    line.textContent = (Number.isFinite(changed.getTime()) ? changed.toLocaleDateString("ru-RU") : "—") +
+      " · до правки " + (marks || "без отметок");
+    return line;
+  }));
   updateBottleDates();
   openModal(el("bottleModal"));
 }
 
 function updateBottleDates() {
   const start = el("btStart").value;
+  for (const id of ["btStrained", "btFinished"]) {
+    const date = el(id + "On");
+    date.closest("label").hidden = date.disabled = !el(id).checked;
+    date.min = start;
+    date.max = todayIso();
+  }
   if (!start || !el("btInfuse").value.trim()) {
     el("btDates").textContent = "";
     return false;
   }
   const rest = el("btRest").value.trim() ? parseAmount(el("btRest").value) : 0;
   const { strain, ready } = tinctureSchedule(start, parseAmount(el("btInfuse").value), rest);
-  const id = el("bottleForm").dataset.id;
-  const existing = id && loadSection("tinctures").bottles.find(b => b.id === id);
-  const actual = existing?.strained && existing.strainedOn;
+  const actual = el("btStrained").checked && el("btStrainedOn").value;
   const end = actual ? addDays(actual, rest) : ready;
   if (!ready || !end) {
     el("btDates").textContent = "Проверьте дату и сроки в целых днях.";
@@ -519,7 +583,19 @@ function saveBottle(e) {
     updatedAt: new Date().toISOString()
   };
   const existing = data.bottles.find(b => b.id === form.dataset.id);
-  if (existing) Object.assign(existing, fields);
+  if (form.dataset.id && JSON.stringify(existing) !== form.originalBottle) {
+    return alert("Эту запись уже изменили или удалили. Откройте журнал заново и проверьте отметки.");
+  }
+  if (existing) {
+    const strained = el("btStrained").checked, finished = el("btFinished").checked;
+    const strainedOn = strained && el("btStrainedOn").value || undefined;
+    const finishedOn = finished && el("btFinishedOn").value || undefined;
+    if (strainedOn && finishedOn && finishedOn < strainedOn) {
+      return journalError(el("btFinishedOn"), "Дата окончания не может быть раньше процеживания.");
+    }
+    Object.assign(existing, fields);
+    changeBottleMarks(existing, { strained, strainedOn, finished, finishedOn });
+  }
   else data.bottles.push({ id: newId("bt"), recipeId: form.dataset.recipeId || null, strained: false, finished: false, ...fields });
   if (!saveSection("tinctures", data)) return;
   closeModal(el("bottleModal"), true);

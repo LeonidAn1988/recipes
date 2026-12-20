@@ -191,6 +191,9 @@ function renderMemberList() {
   wrap.innerHTML = "";
   const { members, favorites } = loadProfiles();
   const me = currentMember();
+  const diary = el("cookBackupOwner");
+  diary.dataset.owner = me?.id || "";
+  diary.textContent = me ? "Выбран профиль «" + me.name + "»" : "Без профиля. Эти записи общие для гостей этого браузера.";
 
   if (members.length === 0) {
     const empty = document.createElement("p");
