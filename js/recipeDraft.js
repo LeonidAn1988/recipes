@@ -1,12 +1,54 @@
-// Незаконченный новый рецепт хранится только в этой вкладке браузера.
-// Значения полей читаем без разбора чисел и проверки обязательных строк.
+// Черновики принадлежат профилю на этом устройстве. В семейную книгу и
+// резервные копии они не попадают. Сверка пользуется теми же правилами.
+function draftSlot(kind, check) {
+  const owner = currentMemberId();
+  const key = "recipes." + kind + "Draft.v1." + (owner || "guest");
+  const current = () => currentMemberId() === owner;
+  let previous, legacy, data, error;
+  try {
+    previous = localStorage.getItem(key);
+    if (previous === null) {
+      try { legacy = sessionStorage.getItem(key); } catch {}
+    }
+    const raw = previous ?? legacy;
+    if (raw != null) {
+      data = check(JSON.parse(raw));
+      if (!data) throw Error();
+      // Удаляем старую запись из вкладки только после переноса без ошибок.
+      if (legacy) save(data);
+    }
+  } catch {
+    error = data ? "Не удалось перенести черновик на устройство. Пока он доступен только в этой вкладке." :
+      "Не удалось прочитать черновик. Сохраните рецепт перед выходом.";
+  }
+  function save(value) {
+    if (!current() || previous === undefined || localStorage.getItem(key) !== previous) return false;
+    const raw = value ? JSON.stringify(value) : null;
+    if (raw !== previous) {
+      if (raw === null) localStorage.removeItem(key);
+      else localStorage.setItem(key,raw);
+      previous = raw;
+    }
+    if (legacy) {
+      sessionStorage.removeItem(key);
+      legacy = null;
+    }
+    data = value;
+    return true;
+  }
+  return { current, save, error, get data() { return data; } };
+}
+
 const recipeDraft = (() => {
   const fields = ["formTitle", "formCategory", "formTags", "formTime", "formServings",
     "formMethod", "formYield", "formImage", "formVideo", "formSource"];
   const metadata = ["kind", "minutes", "action", "device", "method", "heat", "temp", "program"];
-  let modal, form, offer, status;
-  let key = "", pending = null, timer = null;
-  const profileKey = () => "recipes.newDraft.v1." + (currentMemberId() || "guest");
+  const stages = ["Название и категория", "Ингредиенты", "Приготовление"];
+  let modal, form, offer, status, later;
+  let slot, pending = null, timer = null, postponed = false;
+  const changed = (saved = false) => window.dispatchEvent(
+    new CustomEvent("recipe-draft-change", { detail: { postponed:saved } })
+  );
 
   function snapshot() {
     const items = [...el("formIngredients").rows].map(tr => {
@@ -30,8 +72,38 @@ const recipeDraft = (() => {
     return {
       fields: Object.fromEntries(fields.map(id => [id, el(id).value])),
       extras: [...form.querySelectorAll(".recipe-extra")].map(node => node.open),
-      items, steps
+      guide: recipeEntry.step(), items, steps
     };
+  }
+
+  // Сохранение не требует законченного числа. Оставляем только поля формы,
+  // не запоминаем файлы, адреса blob и служебные поля старых версий.
+  function checked(obj) {
+    const text = s => typeof s === "string" && !/(?:data:image\/|\bblob:)/i.test(s);
+    const pick = (source, names) => Object.fromEntries(names.map(name => {
+      if (!text(source[name])) throw Error();
+      return [name, source[name]];
+    }));
+    if (!obj?.fields || !Array.isArray(obj.extras) || !Array.isArray(obj.items) || !Array.isArray(obj.steps)) return null;
+    let noPhotos = !!obj.noPhotos;
+    function image(value) {
+      if (typeof value !== "string") throw Error();
+      if (text(value)) return value;
+      noPhotos = true;
+      return "";
+    }
+    const values = pick({formSource:"", ...obj.fields, formImage:image(obj.fields.formImage)}, fields);
+    const items = obj.items.map(item => {
+      if (!Array.isArray(item.portions) || !item.portions.every(p => Array.isArray(p) && p.length === 2 && p.every(text))) throw Error();
+      return { ...pick(item, ["product","amount","unit"]), previous: text(item.previous) ? item.previous : "",
+        portions:item.portions, portionUnit:text(item.portionUnit) ? item.portionUnit : item.unit, portionManual:!!item.portionManual };
+    });
+    const steps = obj.steps.map(step => ({
+      ...pick(step,["text","portionId", ...metadata]), image:image(step.image), keepPortionId:!!step.keepPortionId,
+      partsOpen:!!step.partsOpen, extraOpen:!!step.extraOpen, parallel:!!step.parallel
+    }));
+    const guide = Number.isInteger(obj.guide) && stages[obj.guide] ? obj.guide : -1;
+    return { fields:values, extras:obj.extras.map(Boolean), guide, items, steps, noPhotos };
   }
 
   function show(message, warning = false) {
@@ -41,42 +113,32 @@ const recipeDraft = (() => {
   }
 
   function clearDraft() {
-    if (typeof recipeReviewDraft !== "undefined") recipeReviewDraft.clear(true);
-    try { sessionStorage.removeItem(key); }
-    catch { show("Не удалось удалить черновик из вкладки.", true); }
+    recipeReviewDraft.clear(true);
+    try { slot.save(null); }
+    catch { show("Не удалось удалить черновик на устройстве.", true); }
   }
 
   function flush() {
-    if (timer === null) return;
+    if (!slot || pending || modal.classList.contains("hidden")) return false;
     clearTimeout(timer);
     timer = null;
-    if (!key || pending || modal.classList.contains("hidden")) return;
-    const data = snapshot();
     try {
-      sessionStorage.setItem(key, JSON.stringify(data));
-      show("Черновик сохранён во вкладке.");
+      const data = checked(snapshot());
+      if (!slot.save(data)) {
+        show("Черновик изменился в другой вкладке или сменился профиль. Сохраните рецепт перед выходом.", true);
+        return false;
+      }
+      show(data.noPhotos ? "Текст сохранён без фото. В следующий раз добавьте снимки снова." :
+        "Черновик сохранён на устройстве.", data.noPhotos);
+      return true;
     } catch {
-      // Сначала пробуем сохранить всё. При нехватке места оставляем текст,
-      // введённые ссылки и количества, не меняя фотографии в самой форме.
-      for (const [obj, name] of [[data.fields, "formImage"], ...data.steps.map(step => [step, "image"])]) {
-        if (obj[name].startsWith("data:image/")) {
-          obj[name] = "";
-          data.noPhotos = true;
-        }
-      }
-      if (data.noPhotos) {
-        try {
-          sessionStorage.setItem(key, JSON.stringify(data));
-          show("В черновике не хватило места для фото. После перезагрузки добавьте их снова.", true);
-          return;
-        } catch { /* Выводим предупреждение ниже. */ }
-      }
-      show("Не удалось обновить черновик. Сохраните рецепт перед перезагрузкой страницы.", true);
+      show("Не удалось обновить черновик. Освободите место или сохраните рецепт перед выходом.", true);
+      return false;
     }
   }
 
   function schedule() {
-    if (!key || pending || modal.classList.contains("hidden")) return;
+    if (!slot || pending || modal.classList.contains("hidden")) return;
     if (status.textContent === "Черновик пока пуст.") show("Сохраняем черновик…");
     clearTimeout(timer);
     timer = setTimeout(flush, 350);
@@ -98,18 +160,18 @@ const recipeDraft = (() => {
     el("formSteps").replaceChildren();
     for (const step of data.steps) {
       // При восстановлении не запрашиваем внешние картинки по введённым ссылкам.
-      const image = step.image.startsWith("data:image/") ? step.image : "";
-      const row = addStepRow({ ...step, image }).closest(".step-row");
+      const row = addStepRow({ ...step, image: "" }).closest(".step-row");
       row.querySelector(".step-image-url").value = step.image;
       row.keepPortionId = step.keepPortionId;
       row.querySelector(".step-extra").open = step.extraOpen;
       row.querySelector(".step-portions").open = step.partsOpen;
     }
     recipeParts.refresh();
-    if (data.fields.formImage.startsWith("data:image/")) syncImagePreview();
     renderTagSuggest();
+    if (data.guide >= 0) recipeEntry.restoreStep(data.guide);
     modal.dataset.dirty = "1";
-    show(data.noPhotos ? "Черновик восстановлен без фото. Добавьте их снова." : "Черновик восстановлен.", !!data.noPhotos);
+    if (slot.error) show(slot.error,true);
+    else show(data.noPhotos ? "Черновик восстановлен без фото. Добавьте их снова." : "Черновик восстановлен.", !!data.noPhotos);
   }
 
   function choose(resume) {
@@ -127,30 +189,64 @@ const recipeDraft = (() => {
     show("");
     offer.classList.add("hidden");
     form.classList.remove("hidden");
-    key = el("recipeId").value ? "" : profileKey();
-    if (!key) return;
+    later.hidden = !!el("recipeId").value;
+    slot = later.hidden ? null : draftSlot("new", checked);
+    if (!slot) return;
+    recipeReviewDraft.begin();
     // Занимаем строку сразу, чтобы первое автосохранение не сдвигало поля.
-    show("Черновик пока пуст.");
-    try {
-      const data = JSON.parse(sessionStorage.getItem(key));
-      if (!data) return;
-      // Черновики v1, записанные до появления поля «Источник».
-      if (data.fields && !Object.hasOwn(data.fields, "formSource")) data.fields.formSource = "";
-      if (!fields.every(id => typeof data.fields?.[id] === "string") || !Array.isArray(data.extras) ||
-          !Array.isArray(data.items) || !Array.isArray(data.steps) ||
-          !data.items.every(item => Array.isArray(item?.portions) && item.portions.every(Array.isArray)) ||
-          !data.steps.every(step => typeof step?.image === "string" && typeof step.text === "string")) {
-        throw new Error("Повреждён черновик");
+    show(slot.error || "Черновик пока пуст.", !!slot.error);
+    pending = slot.data;
+    if (!pending) return;
+    const title = pending.fields.formTitle.trim();
+    offer.querySelector("p").textContent = (title ? `Продолжить рецепт «${title}»?` : "Продолжить незаконченный рецепт?") +
+      " Если начать заново, черновик удалится.";
+    offer.classList.remove("hidden");
+    form.classList.add("hidden");
+  }
+
+  function summary() {
+    const data = draftSlot("new",checked).data;
+    const review = recipeReviewDraft.summary();
+    if (!data && !review) return null;
+    return {
+      title: data?.fields.formTitle.trim() || review?.title || "Новый рецепт",
+      review: !!review,
+      stage: review?.stage || stages[data.guide] || "Заполнение рецепта"
+    };
+  }
+
+  function resume() {
+    if (!modal.classList.contains("hidden")) return;
+    openRecipeModal();
+    // Обработчики открытия окна сначала сбрасывают признак несохранённых правок.
+    queueMicrotask(() => {
+      if (!slot?.current() || modal.classList.contains("hidden")) return;
+      if (pending) choose(true);
+      if (recipeReviewDraft.summary()) {
+        el("recipeFromPhoto").click();
+        queueMicrotask(recipeReviewDraft.resume);
       }
-      pending = data;
-      const title = data.fields.formTitle.trim();
-      offer.querySelector("p").textContent = (title ? `Продолжить рецепт «${title}»?` : "Продолжить незаконченный рецепт?") +
-        " Если начать заново, черновик удалится.";
-      offer.classList.remove("hidden");
-      form.classList.add("hidden");
-    } catch {
-      show("Не удалось открыть черновик. Сохраните рецепт перед перезагрузкой страницы.", true);
+    });
+  }
+
+  function postpone(review = false) {
+    if (!slot || pending) return;
+    if (timer !== null || slot.data || modal.dataset.dirty === "1") {
+      if (!flush()) {
+        if (review) return recipeReviewDraft.warnParentError(status.textContent);
+        return status.scrollIntoView({block:"center"});
+      }
+      if (slot.data.noPhotos && !confirm("В черновике сохранится только текст. Добавить фото позже?")) return;
+    } else if (!review && !recipeReviewDraft.summary()) {
+      show("Введите название или продукт, чтобы оставить черновик.",true);
+      return status.scrollIntoView({block:"center"});
     }
+    postponed = true;
+    if (review) {
+      recipeReviewDraft.keep();
+      closeModal(el("recipePhotoModal"),true);
+    }
+    closeModal(modal,true);
   }
 
   function init() {
@@ -170,21 +266,33 @@ const recipeDraft = (() => {
     status.setAttribute("role", "status");
     status.className = "hint hidden";
     el("recipeFormErrors").before(status);
+    later = document.createElement("button");
+    later.id = "recipeSaveLater";
+    later.className = "photo-link";
+    later.type = "button";
+    later.textContent = "Продолжить позже";
+    later.addEventListener("click", () => postpone());
+    form.querySelector(".modal-actions").before(later);
     form.addEventListener("input", schedule);
     form.addEventListener("change", schedule);
-    window.addEventListener("pagehide", flush);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+    window.addEventListener("storage", event => {
+      if (!event.key || event.key === PROFILE_KEY) changed();
+    });
+    const savePending = () => { if (timer !== null) flush(); };
+    window.addEventListener("pagehide", savePending);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) savePending(); });
     // Успешное сохранение и подтверждённая отмена скрывают окно. Пока
     // человек ещё не выбрал, что делать с черновиком, «Назад» его оставляет.
     new MutationObserver(() => {
       if (!modal.classList.contains("hidden")) return;
       clearTimeout(timer);
       timer = null;
-      if (key && !pending) clearDraft();
-      pending = null;
-      key = "";
+      if (slot && !pending && !postponed) clearDraft();
+      pending = slot = null;
+      changed(postponed);
+      postponed = false;
     }).observe(modal, { attributes: true, attributeFilter: ["class"] });
   }
 
-  return { init, open };
+  return { init, open, summary, resume, schedule, flush, postpone, current: () => !slot || slot.current() };
 })();

@@ -292,6 +292,8 @@ function renderCookResult() {
     <label class="cook-note">Заметки для следующего раза
       <textarea id="cookNote" rows="3" placeholder="Например, чуть меньше муки и на минуту меньше жарить">${esc(entry.note)}</textarea>
     </label>
+    ${typeof cookPhotos === "undefined" ? "" : `<label class="cook-add-photo"><input type="checkbox" id="cookAddPhoto">
+        ${cook.editingResult ? "Открыть" : "Добавить"} фото блюда после сохранения</label>`}
     <p class="hint">Оценки можно пропустить или добавить позже. Дневник хранится на этом устройстве.</p>
     <div class="cook-tools">
       ${cook.editingResult ? "" : '<button type="button" class="btn btn-secondary" data-cook="back-to-cook">К шагам</button>'}
@@ -333,6 +335,103 @@ function cookVersionLink(recipe, entry, kind) {
   return `<button type="button" class="btn btn-secondary" data-${kind}="${esc(entry.id)}">${label}</button>`;
 }
 
+// Одно название может встречаться в нескольких строках с разными мерами.
+// Сохраняем их, не складывая ложки с граммами и не теряя вторую строку.
+function cookComparisonProducts(recipe, entries) {
+  const groups = new Map();
+  entries.forEach((entry, column) => {
+    for (const item of entry.ingredients) {
+      if (!groups.has(item.product)) groups.set(item.product, [[], []]);
+      groups.get(item.product)[column].push(item);
+    }
+  });
+  const amounts = items => items.map(ingredientLabel).join("\n+ ") || "Нет";
+  const steps = new Map((recipe.steps || []).map((s, i) => [s.portionId, i + 1]));
+  const rows = [];
+  for (const [product, pair] of groups) {
+    if (sameCookIngredients(...pair)) continue;
+    rows.push([product, ...pair.map(amounts)]);
+    const ids = new Set(pair.flat().flatMap(item => (item.stepAmounts || []).map(p => p.stepId)));
+    for (const id of ids) {
+      const values = pair.map(items => items.flatMap(item => (item.stepAmounts || [])
+        .filter(p => p.stepId === id).map(p => ({ unit: item.unit, amount: p.amount }))));
+      rows.push([steps.has(id) ? `Шаг ${steps.get(id)}` : "Прежний шаг",
+        ...values.map(items => items.length ? amounts(items) : "Без доли"), product]);
+    }
+    if (pair.flat().some(item => item.waste != null)) {
+      rows.push(["Отходы", ...pair.map(items =>
+        items.map(item => item.waste == null ? "По норме" : item.waste + " %").join("\n") || "Нет"), product]);
+    }
+  }
+  return rows;
+}
+
+function cookComparisonHtml(recipe, entries, canRepeat) {
+  const letters = ["А", "Б"];
+  const score = n => n ? n + "/5" : "Без оценки";
+  const time = ms => {
+    const seconds = Math.floor(ms / 1000);
+    const minutes = Math.floor(seconds / 60);
+    return [minutes && minutes + " мин", (seconds % 60 || !minutes) && seconds % 60 + " с"].filter(Boolean).join(" ");
+  };
+  const rows = [
+    ["Вкус", ...entries.map(entry => score(entry.taste))],
+    ["Сочность", ...entries.map(entry => score(entry.juice))],
+    ["Время", ...entries.map(entry => time(totalCookTime(entry)))]
+  ];
+  const products = cookComparisonProducts(recipe, entries);
+  const header = entries.map((entry, i) => `<th scope="col">${letters[i]}<span class="visually-hidden">, ${cookDate(entry.at)}</span></th>`).join("");
+  const table = (label, data) => `<table aria-label="${label}">
+    <thead><tr><th scope="col">${label}</th>${header}</tr></thead>
+    <tbody>${data.map(([name, a, b, parent]) => `<tr${parent ? ' class="cook-compare-part"' : ""}>
+      <th scope="row">${parent ? `<span class="visually-hidden">${esc(parent)}, </span>` : ""}${esc(name)}</th>
+      <td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("")}</tbody>
+    </table>`;
+  const notes = entries.map((entry, i) => entry.note?.trim()
+    ? `<p class="cook-memo"><b>${letters[i]}</b> · ${esc(entry.note)}</p>` : "").join("");
+  const buttons = entries.map((entry, i) => {
+    const letter = letters[i];
+    if (missingPortionStep(recipe, entry.ingredients)) {
+      return `<p>${letter} · В рецепте изменились шаги. Проверьте количества в редакторе.</p>`;
+    }
+    return `<button type="button" class="btn btn-secondary" data-compare-repeat="${esc(entry.id)}"
+      aria-label="Повторить ${letter}, состав от ${cookDate(entry.at)}">Повторить ${letter}</button>`;
+  }).join("");
+  return table("Итог", rows) +
+    (products.length ? table("Отличия", products) : "<p>Состав одинаковый.</p>") + notes +
+    (canRepeat ? `<p class="hint">Возьмём выбранный состав и шаги из книги. Сам рецепт останется прежним.</p>
+        <div class="cook-compare-actions">${buttons}</div>`
+      : "<p>Чтобы повторить один из вариантов, сначала завершите начатую готовку.</p>");
+}
+
+function initCookComparison(recipe, results, owner, canRepeat) {
+  const panel = el("cookHistory").querySelector(".cook-compare");
+  if (!panel) return;
+  const fields = [el("cookCompareA"), el("cookCompareB")];
+  const date = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
+  const labels = results.map((entry, i) => `${date.format(entry.at)} · №${results.length - i}`);
+  const selected = [0, 1];
+  const update = () => {
+    el("cookCompareBody").innerHTML = cookComparisonHtml(recipe, selected.map(i => results[i]), canRepeat);
+  };
+  fields.forEach((field, i) => {
+    results.forEach((entry, index) => field.add(new Option(labels[index], entry.id)));
+    field.selectedIndex = i;
+    field.onchange = () => {
+      if (currentMemberId() !== owner) return renderRecipesView();
+      const other = 1 - i;
+      if (field.selectedIndex === selected[other]) {
+        // Если выбрали вторую из двух записей, поменяем их местами.
+        fields[other].selectedIndex = selected[other] = selected[i];
+      }
+      selected[i] = field.selectedIndex;
+      update();
+      announce(`Сравнение обновлено. А — ${labels[selected[0]]}. Б — ${labels[selected[1]]}.`);
+    };
+  });
+  update();
+}
+
 function renderCookHistory(recipe) {
   const owner = cookOwner();
   const root = el("cookHistory");
@@ -348,6 +447,11 @@ function renderCookHistory(recipe) {
   root.innerHTML = `<h3>Дневник готовки</h3>
     ${last ? `<p class="cook-last">В прошлый раз · ${cookDuration(totalCookTime(last))}${ratingText(last) ? " · " + esc(ratingText(last)) : ""}</p>
       ${last.note ? `<p class="cook-memo">${esc(last.note)}</p>` : ""}
+      ${results.length > 1 ? `<details class="cook-compare"><summary>Сравнить две готовки</summary>
+        <div class="cook-compare-fields">
+          <label>А<span class="visually-hidden">, первая готовка</span><select id="cookCompareA" class="select-input"></select></label>
+          <label>Б<span class="visually-hidden">, вторая готовка</span><select id="cookCompareB" class="select-input"></select></label>
+        </div><div id="cookCompareBody"></div></details>` : ""}
       <details class="cook-log"><summary>Мои приготовления (${results.length})</summary>
       <p class="hint">На этом устройстве, в текущем профиле.</p>
       ${results.map(entry => `<details class="cook-entry">
@@ -355,6 +459,7 @@ function renderCookHistory(recipe) {
         ${ratingText(entry) ? `<p>${esc(ratingText(entry))}</p>` : ""}
         ${entry.note ? `<p class="cook-memo">${esc(entry.note)}</p>` : ""}
         <button type="button" class="cook-link" data-rate="${esc(entry.id)}">Оценки и заметки</button>
+        ${typeof cookPhotos === "undefined" ? "" : `<details class="cook-photo"><summary>Фото результата</summary></details>`}
         ${cookTimeDetails(entry)}
         ${cookChangesHtml(ingredientChanges(entry.base, entry.ingredients))}
         <details><summary>Состав этой готовки</summary>${cookIngredientsHtml(entry.ingredients, recipe)}
@@ -368,6 +473,8 @@ function renderCookHistory(recipe) {
         ${cookIngredientsHtml(v.ingredients, recipe)}
         ${v.yieldGrams ? `<p>Вес готового блюда · ${esc(v.yieldGrams)} г</p>` : ""}
         ${cookVersionLink(recipe, v, "version")}</details>`).reverse().join("")}</details>` : ""}`;
+  initCookComparison(recipe, results, owner, canRepeat);
+  if (typeof cookPhotos !== "undefined") cookPhotos.attach(root, owner, recipe.id, results);
   root.onclick = e => {
     const button = e.target.closest("button");
     if (!button) return;
@@ -375,10 +482,20 @@ function renderCookHistory(recipe) {
       renderRecipesView();
       return;
     }
-    const { rate, result, version, repeat } = button.dataset;
+    const { rate, result, version, repeat = button.dataset.compareRepeat } = button.dataset;
     const item = version ? versions.find(v => v.id === version) : results.find(r => r.id === (result || rate || repeat));
     if (!item) return;
-    if (repeat) return openCookMode(recipe, null, item);
+    if (repeat) {
+      const current = readJson(STORAGE_KEYS.recipes, recipes).find(r => r.id === recipe.id);
+      const saved = cookLog(recipe.id).find(entry => entry.id === repeat);
+      if (!current || missingPortionStep(current, item.ingredients) ||
+          JSON.stringify(item) !== JSON.stringify(saved) || !sameIngredientVersion(current, recipe) ||
+          JSON.stringify(current.steps) !== JSON.stringify(recipe.steps)) {
+        alert("Рецепт или запись в дневнике изменились. Откройте книгу заново и проверьте состав.");
+        return;
+      }
+      return openCookMode(recipe, null, item);
+    }
     if (rate) return openCookMode(recipe, item);
     if (!makeCookVersion(recipe, item.ingredients, item.yieldGrams)) return;
     renderRecipesView();
@@ -390,6 +507,13 @@ function renderCookHistory(recipe) {
 
 function initCookJournal() {
   initCookBackup();
+  // При смене профиля в другой вкладке не оставляем открытыми чужие
+  // фотографии, заметки и оценки. Открытая готовка привязана к повару до выхода.
+  window.addEventListener("storage", event => {
+    if (cook || (event.key !== PROFILE_KEY && event.key !== null)) return;
+    const recipe = recipes.find(r => r.id === selectedId);
+    if (recipe) renderCookHistory(recipe);
+  });
   // При перезагрузке страницы с незаконченной оценкой вернём и введённый текст.
   el("cookBody").addEventListener("input", () => {
     if (!cook?.review || cook.editingResult) return;

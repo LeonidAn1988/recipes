@@ -188,7 +188,9 @@ function openCookMode(recipe, previousResult = null, repeat = null) {
     editingResult: Boolean(previousResult),
     lastNote: (repeat || cookLog(recipe.id)[0])?.note
   };
-  cookOpener = document.activeElement;
+  // При повторе исходная кнопка исчезнет из дневника до завершения готовки.
+  // В WebKit касание может вообще не перевести фокус с body на кнопку.
+  cookOpener = repeat ? null : document.activeElement;
   setCookSize(readJson(cookSizeKey(), false) === true);
   el("cookTitle").textContent = recipe.title;
   el("cookMode").classList.remove("hidden");
@@ -211,6 +213,7 @@ function closeCookMode() {
     return;
   }
   const saved = Boolean(cook.review && !cook.stale);
+  const photoEntry = saved && el("cookAddPhoto")?.checked ? cook.review.id : null;
   if (cook.stale) {
     if (!confirm("Закрыть без сохранения изменений из этой вкладки? В другой вкладке уже есть более свежая запись.")) return;
   } else if (cook.review) {
@@ -230,10 +233,13 @@ function closeCookMode() {
   cook = null;
   if (typeof overlayClosed === "function") overlayClosed();
   if (typeof renderRecipesView === "function" && activeView === "recipes") renderRecipesView();
-  const target = saved ? el("cookHistory").querySelector("summary") : cookOpener;
+  const photo = photoEntry && typeof cookPhotos !== "undefined" && cookPhotos.reveal(photoEntry);
+  const returnToHistory = saved || !cookOpener;
+  const opener = cookOpener?.isConnected && cookOpener !== document.body ? cookOpener : el("cookBtn");
+  const target = photo || (returnToHistory ? el("cookHistory").querySelector("summary") || opener : opener);
   if (target && document.contains(target)) {
     target.focus({ preventScroll: true });
-    if (saved) el("cookHistory").scrollIntoView({ block: "center" });
+    if (returnToHistory) target.scrollIntoView({ block: "center" });
   }
   if (saved) announce("Результат сохранён в дневнике готовки.");
 }

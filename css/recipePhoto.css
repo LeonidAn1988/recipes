@@ -147,3 +147,8 @@
   body.kb-compact #recipeForm[data-guided] .modal-actions {position:static}
 }
 
+#recipeForm #recipeSaveLater, #photoForm #photoSaveLater {
+  min-height:44px; font-size:1rem; text-decoration:underline;
+  text-underline-offset:.2em; white-space:normal;
+}
+#recipeForm #recipeSaveLater[hidden], #photoForm #photoSaveLater[hidden] {display:none!important}

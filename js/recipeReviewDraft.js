@@ -1,7 +1,6 @@
-// Сверка живёт только в этой вкладке. В книгу и экспорт эти данные не входят.
+// Сверку сохраняем рядом с черновиком того же профиля, без файлов и снимков.
 const recipeReviewDraft = (() => {
   "use strict";
-  const profileKey = () => "recipes.reviewDraft.v1." + (currentMemberId() || "guest");
   const values = ["page", "index", "fromList", "mode", "entry", "address", "raw", "title", "steps",
     "name", "amount", "unit", "source", "useSource", "hadPhoto", "partsChecked"];
   const pick = (obj, keys) => Object.fromEntries(keys.map(k => [k, obj[k]]));
@@ -9,7 +8,7 @@ const recipeReviewDraft = (() => {
   const strings = (obj, keys) => keys.every(k => text(obj?.[k]));
   const indexIn = (i, rows) => Number.isInteger(i) && i >= 0 && i < rows.length;
   let modal, question, warning, heading, buttonLabel, initialLabel;
-  let snapshot, restore, pending, key = "", timer;
+  let snapshot, restore, pending, slot, timer, later, keepOnClose;
 
   // Сохраняем только поля текста и подтверждения. Снимки, содержимое файлов,
   // адреса blob и случайно добавленные служебные поля в черновик не копируем.
@@ -54,32 +53,36 @@ const recipeReviewDraft = (() => {
     warning.hidden = !message;
   }
 
-  function remove(k) {
-    try { sessionStorage.removeItem(k); }
-    catch { warn("Не удалось удалить сверку из вкладки."); }
+  function remove() {
+    try { slot?.save(null); }
+    catch { warn("Не удалось удалить сверку на устройстве."); }
   }
 
-  function flush() {
+  function flush(explicit = false) {
     clearTimeout(timer);
-    if (!key || pending || modal.classList.contains("hidden")) return;
+    if (!slot || pending || modal.classList.contains("hidden")) return;
     try {
       const state = snapshot();
       if (!state) {
         // Пока загружается страница, не теряем предыдущую запись.
-        if (!el("photoPick").hidden) remove(key);
+        if (!el("photoPick").hidden && !slot.error) remove();
+        if (explicit) warn(el("photoWait").hidden ? "Сначала добавьте рецепт." : "Дождитесь окончания чтения.");
         return;
       }
       const saved = checked(state);
       if (!saved) throw Error("Нет данных для продолжения");
-      sessionStorage.setItem(key, JSON.stringify(saved));
+      if (!slot.save(saved)) {
+        return warn("Сверка изменилась в другой вкладке или сменился профиль. Перенесите рецепт в редактор.");
+      }
       warn();
+      return true;
     } catch {
-      warn("Не удалось сохранить сверку во вкладке. Перенесите рецепт в редактор до перезагрузки.");
+      warn("Не удалось сохранить сверку. Перенесите рецепт в редактор перед выходом.");
     }
   }
 
   function schedule() {
-    if (!key || pending || modal.classList.contains("hidden")) return;
+    if (!slot || pending || modal.classList.contains("hidden")) return;
     clearTimeout(timer);
     timer = setTimeout(flush, 250);
   }
@@ -87,11 +90,10 @@ const recipeReviewDraft = (() => {
   function remind() {
     const parent = el("recipeModal");
     if (parent.classList.contains("hidden") || el("recipeId").value) return;
-    let active = false;
-    try { active = !!sessionStorage.getItem(profileKey()); } catch {}
+    const active = !!slot?.data;
     buttonLabel.nodeValue = active ? "Продолжить сверку" : initialLabel;
     const status = el("recipeDraftStatus");
-    const empty = "Черновик пока пуст.", review = "Сверка сохранена в этой вкладке.";
+    const empty = "Черновик пока пуст.", review = "Сверка сохранена на устройстве.";
     if (active && status.textContent === empty) status.textContent = review;
     if (!active && status.textContent === review) status.textContent = empty;
     if (active && !el("recipeForm").classList.contains("hidden") && !parent.dataset.dirty) parent.dataset.dirty = "review";
@@ -101,6 +103,7 @@ const recipeReviewDraft = (() => {
   function hideQuestion() {
     pending = null;
     question.hidden = true;
+    later.hidden = false;
     el("photoArea").hidden = false;
   }
 
@@ -108,8 +111,8 @@ const recipeReviewDraft = (() => {
   function clear(discardRecipe = false) {
     clearTimeout(timer);
     warn();
-    if (discardRecipe || key && !pending) remove(key || profileKey());
-    key = "";
+    if (discardRecipe || !keepOnClose && !pending) remove();
+    keepOnClose = false;
     hideQuestion();
     remind();
   }
@@ -123,7 +126,7 @@ const recipeReviewDraft = (() => {
       restore(obj);
       modal.dataset.dirty = "1";
     } else {
-      remove(key);
+      remove();
       remind();
     }
     const content = modal.querySelector(".modal-content");
@@ -131,19 +134,22 @@ const recipeReviewDraft = (() => {
     content.focus({ preventScroll: true });
   }
 
+  function begin() {
+    slot = draftSlot("review",checked);
+  }
+
+  function summary() {
+    const saved = draftSlot("review",checked).data;
+    if (!saved) return null;
+    const stage = saved.page === "Item" ? "Продукт " + (saved.index+1) + " из " + saved.data.ingredients.length :
+      saved.page === "Review" ? "Проверка рецепта" : "Ввод рецепта";
+    return { title:saved.title.trim(), stage };
+  }
+
   function offer() {
-    key = profileKey();
-    warn();
-    let raw;
-    try { raw = sessionStorage.getItem(key); }
-    catch { return warn("Сверка доступна только до перезагрузки вкладки."); }
-    if (!raw) return;
-    try { pending = checked(JSON.parse(raw)); } catch { pending = null; }
-    if (!pending) {
-      remove(key);
-      remind();
-      return warn("Не удалось восстановить сверку. Введите рецепт заново.");
-    }
+    warn(slot.error);
+    pending = slot.data;
+    if (!pending) return;
     heading = el("photoHeading").textContent;
     el("photoHeading").textContent = "Продолжить сверку?";
     const name = pending.title.trim().slice(0, 80);
@@ -154,6 +160,7 @@ const recipeReviewDraft = (() => {
       (pending.hadPhoto ? " Снимок нужно будет добавить заново." : "") +
       " Если начать заново, сохранённая сверка удалится.";
     el("photoArea").hidden = true;
+    later.hidden = true;
     question.hidden = false;
   }
 
@@ -175,6 +182,17 @@ const recipeReviewDraft = (() => {
       <p><button type="button" class="btn btn-primary btn-block">Продолжить</button></p>
       <button type="button" class="btn btn-secondary btn-block">Начать заново</button>`;
     el("photoArea").before(warning, question);
+    later = document.createElement("button");
+    later.id = "photoSaveLater";
+    later.type = "button";
+    later.className = "photo-link";
+    later.textContent = "Продолжить позже";
+    later.addEventListener("click", () => {
+      if (!flush(true)) return warning.scrollIntoView({block:"center"});
+      if (slot.data.hadPhoto && !confirm("В сверке сохранится только текст. Добавить фото позже?")) return;
+      recipeDraft.postpone(true);
+    });
+    el("photoArea").after(later);
     question.querySelector(".btn-primary").addEventListener("click", () => choose(true));
     question.querySelector(".btn-secondary").addEventListener("click", () => choose(false));
     for (const type of ["input", "change", "click", "submit"]) el("photoForm").addEventListener(type, schedule);
@@ -184,9 +202,13 @@ const recipeReviewDraft = (() => {
       pages.observe(el(id), { attributes: true, attributeFilter: ["hidden"] });
     }
     new MutationObserver(remind).observe(el("recipeModal"), { attributes: true, attributeFilter: ["class"] });
-    window.addEventListener("pagehide", flush);
+    window.addEventListener("pagehide", () => flush());
     document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
   }
 
-  return { init, offer, clear };
+  function warnParentError(text) {
+    warn(text);
+    warning.scrollIntoView({block:"center"});
+  }
+  return { init, begin, offer, clear, summary, warnParentError, keep:()=>{ keepOnClose=true; }, resume:()=>choose(true) };
 })();

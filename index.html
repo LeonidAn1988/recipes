@@ -26,10 +26,13 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="css/style.css?v=20261220134452">
-<link rel="stylesheet" href="css/recipePhoto.css?v=20261220134452">
-<link rel="stylesheet" href="css/cookJournal.css?v=20261220134452">
-<link rel="stylesheet" href="css/cookIngredients.css?v=20261220134452">
+<link rel="stylesheet" href="css/style.css?v=20261224002152">
+<link rel="stylesheet" href="css/recipePhoto.css?v=20261224002152">
+<link rel="stylesheet" href="css/cookJournal.css?v=20261224002152">
+<link rel="stylesheet" href="css/cookIngredients.css?v=20261224002152">
+<link rel="stylesheet" href="css/cookCompare.css?v=20261224002152">
+<link rel="stylesheet" href="css/recipeTrash.css?v=20261224002152">
+<link rel="stylesheet" href="css/recipeHome.css?v=20261224002152">
 </head>
 <body>
 
@@ -93,8 +96,30 @@
       </div>
       <div class="sheet-backdrop" id="filtersBackdrop"></div>
 
-      <ul id="recipeList" class="recipe-list"></ul>
-      <p class="list-empty hidden" id="recipeListEmpty">Ничего не найдено.</p>
+      <div id="recipeHome">
+        <div id="homeModes" role="group" aria-label="Главный экран">
+          <button type="button" data-home="book">Книга</button>
+          <button type="button" data-home="today">Сегодня</button>
+          <button type="button" data-home="pantry">Из запасов</button>
+        </div>
+        <div class="home-pages">
+        <section id="homeToday" aria-label="На кухне" hidden></section>
+        <section id="homePantry" hidden>
+          <h2>Что есть дома?</h2>
+          <label for="homeProduct">Выберите продукты из рецептов</label>
+          <div class="home-finder">
+            <input id="homeProduct" type="search" enterkeyhint="done" autocomplete="off" placeholder="Например, творог" aria-controls="homeChoices">
+            <button type="button" id="homeDone">Готово</button>
+          </div>
+          <div id="homeChoices"></div>
+          <details id="homeStockList"><summary>Выбранные продукты</summary><div id="homeSelected"></div></details>
+          <div id="homeCount" role="status"></div>
+        </section>
+        <section id="homeBook" aria-label="Подборки" hidden></section>
+        <ul id="recipeList" class="recipe-list"></ul>
+        <p class="list-empty hidden" id="recipeListEmpty">Ничего не найдено.</p>
+        </div>
+      </div>
     </aside>
 
     <main class="content">
@@ -799,9 +824,11 @@
       <p class="hint">В копию входят рецепты, свои продукты, меню, шаблоны, список покупок, кладовая, настойки, журнал автоклава, профили, избранное и заметки к рецептам. Дневник готовки сохраняется отдельно.</p>
     </section>
 
+    <section class="settings-block" id="recipeTrash"></section>
     <section class="settings-block" id="cookBackup">
       <h3>Мой дневник готовки</h3>
       <p id="cookBackupOwner"></p>
+      <p class="hint">Фотографии готовых блюд хранятся на этом устройстве отдельно. В копию дневника они не входят.</p>
       <p class="hint">В отдельный файл попадут оценки, заметки, время и состав завершённых готовок. Любой, у кого есть файл, сможет их прочитать.</p>
       <div class="chip-row">
         <button id="cookBackupSave" type="button" class="btn btn-secondary">Скачать дневник</button>
@@ -832,38 +859,41 @@
 <datalist id="productCategoriesList"></datalist>
 <datalist id="recipeCategoriesList"></datalist>
 
-<script src="js/products.js?v=20261220134452"></script>
-<script src="js/store.js?v=20261220134452"></script>
-<script src="js/themes.js?v=20261220134452"></script>
-<script src="js/profiles.js?v=20261220134452"></script>
-<script src="js/merge.js?v=20261220134452"></script>
-<script src="js/sync.js?v=20261220134452"></script>
-<script src="js/nutrition.js?v=20261220134452"></script>
-<script src="js/recipes.js?v=20261220134452"></script>
-<script src="js/app.js?v=20261220134452"></script>
-<script src="js/stepsMeta.js?v=20261220134452"></script>
-<script src="js/recipeParts.js?v=20261220134452"></script>
-<script src="js/recipeDraft.js?v=20261220134452"></script>
-<script src="js/recipePhotoReader.js?v=20261220134452"></script>
-<script src="js/recipeLink.js?v=20261220134452"></script>
-<script src="js/recipePhotoApply.js?v=20261220134452"></script>
-<script src="js/recipeEntry.js?v=20261220134452"></script>
-<script src="js/recipeReviewDraft.js?v=20261220134452"></script>
-<script src="js/recipePhoto.js?v=20261220134452"></script>
-<script src="js/recipesUi.js?v=20261220134452"></script>
-<script src="js/yieldUi.js?v=20261220134452"></script>
-<script src="js/productsUi.js?v=20261220134452"></script>
-<script src="js/tinctureCalc.js?v=20261220134452"></script>
-<script src="js/tinctureUi.js?v=20261220134452"></script>
-<script src="js/canningData.js?v=20261220134452"></script>
-<script src="js/canningCalc.js?v=20261220134452"></script>
-<script src="js/canningUi.js?v=20261220134452"></script>
-<script src="js/timers.js?v=20261220134452"></script>
-<script src="js/voice.js?v=20261220134452"></script>
-<script src="js/cookMode.js?v=20261220134452"></script>
-<script src="js/cookJournal.js?v=20261220134452"></script>
-<script src="js/cookIngredients.js?v=20261220134452"></script>
-<script src="js/mobile.js?v=20261220134452"></script>
-<script src="js/menuUi.js?v=20261220134452"></script>
+<script src="js/products.js?v=20261224002152"></script>
+<script src="js/store.js?v=20261224002152"></script>
+<script src="js/themes.js?v=20261224002152"></script>
+<script src="js/profiles.js?v=20261224002152"></script>
+<script src="js/merge.js?v=20261224002152"></script>
+<script src="js/sync.js?v=20261224002152"></script>
+<script src="js/nutrition.js?v=20261224002152"></script>
+<script src="js/recipes.js?v=20261224002152"></script>
+<script src="js/recipeTrash.js?v=20261224002152"></script>
+<script src="js/app.js?v=20261224002152"></script>
+<script src="js/stepsMeta.js?v=20261224002152"></script>
+<script src="js/recipeParts.js?v=20261224002152"></script>
+<script src="js/recipeDraft.js?v=20261224002152"></script>
+<script src="js/recipePhotoReader.js?v=20261224002152"></script>
+<script src="js/recipeLink.js?v=20261224002152"></script>
+<script src="js/recipePhotoApply.js?v=20261224002152"></script>
+<script src="js/recipeEntry.js?v=20261224002152"></script>
+<script src="js/recipeReviewDraft.js?v=20261224002152"></script>
+<script src="js/recipePhoto.js?v=20261224002152"></script>
+<script src="js/recipesUi.js?v=20261224002152"></script>
+<script src="js/yieldUi.js?v=20261224002152"></script>
+<script src="js/productsUi.js?v=20261224002152"></script>
+<script src="js/tinctureCalc.js?v=20261224002152"></script>
+<script src="js/tinctureUi.js?v=20261224002152"></script>
+<script src="js/canningData.js?v=20261224002152"></script>
+<script src="js/canningCalc.js?v=20261224002152"></script>
+<script src="js/canningUi.js?v=20261224002152"></script>
+<script src="js/timers.js?v=20261224002152"></script>
+<script src="js/voice.js?v=20261224002152"></script>
+<script src="js/cookMode.js?v=20261224002152"></script>
+<script src="js/cookJournal.js?v=20261224002152"></script>
+<script src="js/cookPhotos.js?v=20261224002152"></script>
+<script src="js/cookIngredients.js?v=20261224002152"></script>
+<script src="js/mobile.js?v=20261224002152"></script>
+<script src="js/menuUi.js?v=20261224002152"></script>
+<script src="js/recipeHome.js?v=20261224002152"></script>
 </body>
 </html>

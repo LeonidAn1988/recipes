@@ -31,7 +31,8 @@
   background: var(--bg);
   color: var(--text);
   font: inherit;
-  font-size: max(1.05em, 16px);
+  /* На телефоне сохраняем и масштаб текста книги, и настройку А+. */
+  font-size: max(1.05em, 16px) !important;
   font-weight: 400;
 }
 #cookIngredientEditor input[aria-invalid] { border-color: var(--danger); }

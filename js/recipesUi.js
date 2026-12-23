@@ -128,9 +128,9 @@ function initRecipesUi() {
   el("deleteRecipeBtn").addEventListener("click", () => {
     const recipe = recipes.find(r => r.id === selectedId);
     if (!recipe) return;
-    if (!confirm(`Удалить рецепт «${recipe.title}» вместе с заметками? Он также исчезнет из меню, шаблонов и избранного.`)) return;
-    const next = recipes.filter(r => r.id !== selectedId);
-    if (!saveRecipes(next)) return;
+    if (typeof recipeTrash === "undefined" || typeof recipeTrash.render !== "function") return alert("Корзина недоступна. Обновите страницу.");
+    const next = recipeTrash.remove(recipe);
+    if (!next) return;
     recipes = next;
     menuItems = loadMenu();
     selectedId = null;
@@ -391,7 +391,8 @@ function renderRecipeList() {
   const query = norm(searchQuery.trim());
   const q = query.replace(/^#/, "");
   const tagsOnly = query.startsWith("#");
-  const filtered = getRecipeMatches(q, tagsOnly);
+  let filtered = getRecipeMatches(q, tagsOnly);
+  if (typeof recipeHome !== "undefined" && typeof recipeHome.render === "function") filtered = recipeHome.render(filtered, query);
   const favorites = favoriteIds();
   const authors = new Map(loadProfiles().members.map(m => [m.id, m.name]));
   listEl.closest(".sidebar").classList.toggle("has-query", !!query);
@@ -474,6 +475,7 @@ function renderRecipeList() {
     li.addEventListener("keydown", e => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
     });
+    if (typeof recipeHome !== "undefined" && typeof recipeHome.decorate === "function") recipeHome.decorate(li, recipe);
     listEl.appendChild(li);
   });
 }
@@ -1854,6 +1856,10 @@ function handleRecipeSubmit(e) {
 }
 
 function saveRecipeForm(asCopy) {
+  if (!el("recipeId").value && !recipeDraft.current()) {
+    alert("В другой вкладке сменился профиль. Верните прежний профиль перед сохранением рецепта.");
+    return;
+  }
   el("formIngredients").querySelectorAll(".ing-product").forEach(normalizeProductField);
   if (!validateRecipeForm() || !recipeParts.reviewRemainder()) return;
 

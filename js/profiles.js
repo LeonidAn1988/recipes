@@ -187,6 +187,7 @@ function closeSettings() {
 }
 
 function renderMemberList() {
+  if (typeof recipeTrash !== "undefined" && typeof recipeTrash.render === "function") recipeTrash.render();
   const wrap = el("memberList");
   wrap.innerHTML = "";
   const { members, favorites } = loadProfiles();

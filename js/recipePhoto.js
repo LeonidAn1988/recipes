@@ -466,6 +466,8 @@ const recipePhoto = (() => {
       if (!recipePhotoApply.apply({...data,steps,confirmedParts:parts,sourceNote,title:get("photoTitle").value,picture})) {
         return message("Не удалось перенести продукты. Проверьте числа и названия.");
       }
+      // Не теряем сверку между переносом и первой записью черновика формы.
+      if (!recipeDraft.flush()) recipeReviewDraft.keep();
       closeModal(modal,true);
       const status = get("photoAdded");
       status.textContent = "Продуктов добавлено · " + data.ingredients.length + ". " +

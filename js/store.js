@@ -94,12 +94,13 @@ function writeStorageBatch(changes, versionKey) {
 
 // Одно сохранение включает все связанные записи, удаления и признак
 // несинхронизированных изменений. В памяти меняем книгу лишь после записи.
-function writeLocalData(changes) {
+function writeLocalData(changes, localOnly = {}) {
   try {
     const raw = {};
     for (const [name, value] of Object.entries(changes)) raw[STORAGE_KEYS[name]] = JSON.stringify(value);
     const sync = typeof localSyncChanges === "function" ? localSyncChanges() : null;
-    writeStorageBatch({ ...raw, ...sync }, sync ? SYNC_KEYS.updatedAt : null);
+    // Корзина и личный дневник записываются с книгой, но не входят в её снимок.
+    writeStorageBatch({ ...localOnly, ...raw, ...sync }, sync ? SYNC_KEYS.updatedAt : null);
     if (sync) noteLocalChange();
     return true;
   } catch {
@@ -146,7 +147,7 @@ function recordIds(name, section, items) {
   }
 }
 
-function saveBookChanges(changes, previousRecipes, { restore = false } = {}) {
+function saveBookChanges(changes, previousRecipes, { restore = false, localOnly } = {}) {
   const tombstones = readJson(STORAGE_KEYS.tombstones, {});
   const now = Date.now();
   // Сняли и сразу вернули галочку, в том числе в одну миллисекунду.
@@ -184,7 +185,7 @@ function saveBookChanges(changes, previousRecipes, { restore = false } = {}) {
     }
   }
   if (changed) changes.tombstones = tombstones;
-  if (!writeLocalData(changes)) return false;
+  if (!writeLocalData(changes, localOnly?.(tombstones))) return false;
   if (changes.products) {
     customProducts = changes.products;
     PRODUCTS = buildProducts();
@@ -355,7 +356,7 @@ function loadRecipes() {
   return merged;
 }
 
-function saveRecipes(list) {
+function saveRecipes(list, { localOnly } = {}) {
   const previous = readJson(STORAGE_KEYS.recipes, DEFAULT_RECIPES);
   const keep = new Set(list.map(r => r.id));
   const removed = new Set(previous.map(r => r.id).filter(id => !keep.has(id)));
@@ -394,7 +395,7 @@ function saveRecipes(list) {
       }
     }
   }
-  return saveBookChanges(changes, previous);
+  return saveBookChanges(changes, previous, { localOnly });
 }
 
 // --- Пользовательские продукты ---

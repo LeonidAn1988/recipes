@@ -109,6 +109,7 @@
 .cook-note textarea {
   display: block; padding: .7rem; width: 100%; margin-top: .5rem;
   resize: vertical; font: 400 1.05rem/1.45 var(--font-body);
+  font-size: max(16px,1.05rem) !important;
   color: var(--text); background: var(--surface); border-radius: var(--radius); border: 1px solid var(--input-border);
 }
 #cookHistory { overflow-wrap: anywhere; line-height: 1.45; }

@@ -1,12 +1,13 @@
 // Пошаговый режим оставляет те же поля и один черновик с обычной формой.
 const recipeEntry = (() => {
+  let step = -1, restoreStep;
   function guide() {
     const form = el("recipeForm"), modal = el("recipeModal");
     const groups = [...form.querySelectorAll(".recipe-basics, fieldset.recipe-section")];
     const headings = ["Название и категория", "Ингредиенты", "Приготовление"];
     const actions = ["К продуктам", "К шагам", "К проверке"];
     const submit = form.querySelector('button[type="submit"]');
-    let step = -1;
+    restoreStep = i => show(i,false);
     function show(i, focus = true) {
       step = i;
       const active = step >= 0;
@@ -20,6 +21,7 @@ const recipeEntry = (() => {
         el("guideBack").textContent = step ? "Назад" : "К форме";
       }
       if (!focus) return;
+      if (modal.dataset.dirty) recipeDraft.schedule();
       const title = active ? el("guideTitle") : modal.querySelector(".modal-content");
       title.focus({preventScroll:true});
       modal.querySelector(".modal-content").scrollTop = 0;
@@ -137,6 +139,6 @@ const recipeEntry = (() => {
     };
     return cancel;
   }
-  return {guide,dictation};
+  return {guide,dictation,step:()=>step,restoreStep:i=>restoreStep(i)};
 })();
 
