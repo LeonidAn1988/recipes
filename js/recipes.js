@@ -3219,6 +3219,7 @@ const CHILD_MENU_RECIPES = [
     {"title": "ЩИ (ВкусВилл) — Груша на овсяно-яблочной подушке", "url": "https://vkusvill.ru/media/recipes/grusha-na-ovsyano-yablochnoy-podushke.html"}
   ],
   sourceNote: "https://vkusvill.ru/media/recipes/grusha-na-ovsyano-yablochnoy-podushke.html",
+  fiberReference: { per100g: 6, source: "https://vkusvill.ru/media/recipes/grusha-na-ovsyano-yablochnoy-podushke.html" },
   tags: ["детское меню", "овсянка", "груша", "яблоко", "пищевые волокна", "полдник", "в духовке"],
   method: "bake"
 }

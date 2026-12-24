@@ -549,6 +549,9 @@ function isValidRecipe(r) {
 function isValidProduct(p) {
   return bookObject(p) && bookString(p.name) &&
     (p.category == null || typeof p.category === "string") &&
+    (p.fiber == null || (Number.isFinite(p.fiber) && p.fiber >= 0 && p.fiber <= 100)) &&
+    (p.fiberSource == null || typeof p.fiberSource === "string") &&
+    (p.fiberNote == null || typeof p.fiberNote === "string") &&
     ["kcal", "protein", "fat", "carbs"].every(k => Number.isFinite(p[k]));
 }
 

@@ -485,33 +485,33 @@ function renderRecipeList() {
 function renderNutrition(total, recipe = null) {
   const summaryEl = el("nutritionSummary");
   summaryEl.innerHTML = "";
+  const columns = [
+    { key: "perServing", label: total.servings > 0 ? `На порцию (${total.servings} шт.)` : "На порцию" },
+    { key: "per100g", label: recipe?.nutritionBasis === "raw-mix" ? "На 100 г сырой заготовки" : "На 100 г готового блюда" },
+    { key: "total", label: `Всё блюдо (${total.yieldMeasured ? "" : "≈ "}${Math.round(total.yieldGrams)} г)` }
+  ];
+  columns.forEach(col => {
+    const data = col.key === "total" ? total : total[col.key];
+    if (!data || (!total.complete && !Number.isFinite(data.fiber) && !(data.fiberKnown > 0))) return;
+    summaryEl.appendChild(nutritionCard(col.label, data, { fiberOnly: !total.complete }));
+  });
+
   if (!total.complete) {
     const note = document.createElement("p");
     note.className = "hint nutrition-note";
     note.setAttribute("role", "status");
     note.textContent = recipe?.nutritionReview?.status === "needs-review"
       ? "Расчёт не показан: " + (recipe.nutritionReview.notes || []).join(" ")
-      : "Полный расчёт недоступен: проверьте продукты и количества ингредиентов. " +
+      : "Полный расчёт КБЖУ недоступен: проверьте продукты и количества ингредиентов. " +
         "Неизвестные значения не равны нулю. Для импортированного черновика также нужна сверка с оригиналом.";
     summaryEl.appendChild(note);
+    renderFiberNote(summaryEl, total);
     el("giValue").textContent = "—";
     el("glValue").textContent = "—";
     el("giNote").textContent = "недостаточно данных";
     el("glNote").textContent = "недостаточно данных";
     return;
   }
-
-  const columns = [
-    { key: "perServing", label: total.servings > 0 ? `На порцию (${total.servings} шт.)` : "На порцию" },
-    { key: "per100g", label: recipe?.nutritionBasis === "raw-mix" ? "На 100 г сырой заготовки" : "На 100 г готового блюда" },
-    { key: "total", label: `Всё блюдо (${total.yieldMeasured ? "" : "≈ "}${Math.round(total.yieldGrams)} г)` }
-  ];
-
-  columns.forEach(col => {
-    const data = col.key === "total" ? total : total[col.key];
-    if (!data) return;
-    summaryEl.appendChild(nutritionCard(col.label, data));
-  });
 
   const note = document.createElement("p");
   note.className = "hint nutrition-note";
@@ -524,6 +524,7 @@ function renderNutrition(total, recipe = null) {
       ? `Без тепловой обработки. ${total.yieldMeasured ? yieldText : ""}`.trim()
     : `${methodLabel(total.method)}: учтены потери при тепловой обработке — ${Math.round(total.raw.kcal - total.kcal)} ккал на всё блюдо. ${yieldText}`;
   summaryEl.appendChild(note);
+  renderFiberNote(summaryEl, total);
 
   // Категорию считаем по тому же числу, которое видит пользователь: иначе
   // на границе шкалы получается «10 — средняя» из-за скрытых десятых.
@@ -554,8 +555,29 @@ function renderNutrition(total, recipe = null) {
     : glCat.label;
 }
 
-// Карточка «ккал + БЖУ» — используется и в рецепте, и в итогах меню.
-function nutritionCard(label, data) {
+function fiberText(value) {
+  if (!Number.isFinite(value)) return "—";
+  return value > 0 && value < 0.1 ? "<0.1" : fmt(value);
+}
+
+function renderFiberNote(container, total) {
+  const note = document.createElement("p");
+  note.className = "hint nutrition-note";
+  if (total.fiberReference) {
+    note.textContent = `Пищевые волокна — ${fiberText(total.fiberReference.per100g)} г на 100 г по опубликованным данным исходного рецепта. Порция и весь объём рассчитаны по выходу блюда.`;
+  } else if (Number.isFinite(total.fiber)) {
+    note.textContent = "Пищевые волокна — оценка по ингредиентам и выходу блюда без отдельной поправки на тепловую обработку.";
+  } else {
+    const missing = [...new Set(total.fiberMissing || [])];
+    note.textContent = missing.length
+      ? `${total.fiberKnown > 0 ? "Пищевые волокна учтены частично." : "Пищевые волокна не рассчитаны."} Проверьте данные или количество: ${missing.join(", ")}.`
+      : "Пищевые волокна не рассчитаны: недостаточно данных о составе готового блюда.";
+  }
+  container.appendChild(note);
+}
+
+// Карточка пищевой ценности используется и в рецепте, и в итогах меню.
+function nutritionCard(label, data, { fiberOnly = false } = {}) {
   const card = document.createElement("div");
   card.className = "nutrition-card";
   card.innerHTML = `
@@ -566,8 +588,16 @@ function nutritionCard(label, data) {
       <span class="macro macro-f">Ж <b></b></span>
       <span class="macro macro-c">У <b></b></span>
     </div>
+    <div class="nutrition-fiber"><span>Пищевые волокна</span><b></b></div>
   `;
   card.querySelector(".nutrition-card-title").textContent = label;
+  card.querySelector(".nutrition-fiber b").textContent = Number.isFinite(data.fiber) ? `${fiberText(data.fiber)} г`
+    : Number.isFinite(data.fiberKnown) && data.fiberKnown > 0 ? `Учтено ${fiberText(data.fiberKnown)} г` : "—";
+  if (fiberOnly) {
+    card.querySelector(".nutrition-kcal").remove();
+    card.querySelector(".macro-row").remove();
+    return card;
+  }
   card.querySelector(".nutrition-kcal").textContent = `${Math.round(data.kcal)} ккал`;
   const macros = card.querySelectorAll(".macro b");
   macros[0].textContent = `${fmt(data.protein)} г`;
@@ -593,6 +623,7 @@ function renderIngredientsTable(recipe, rows, total) {
       { text: r.known ? fmt(r.protein) : "—", cls: "num" },
       { text: r.known ? fmt(r.fat) : "—", cls: "num" },
       { text: r.known ? fmt(r.carbs) : "—", cls: "num" },
+      { text: fiberText(r.fiber), cls: "num" },
       { text: r.gi ?? "—", cls: "num" }
     ]);
     if (!r.known) {
@@ -605,8 +636,8 @@ function renderIngredientsTable(recipe, rows, total) {
   if (!total.complete) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 9;
-    td.textContent = "Неполный состав: значения в строках относятся только к известным ингредиентам. Итог блюда не рассчитан.";
+    td.colSpan = 10;
+    td.textContent = "Неполный состав: значения в строках относятся только к известным ингредиентам. Итог КБЖУ не рассчитан.";
     tr.appendChild(td);
     tfoot.appendChild(tr);
     return;
@@ -623,6 +654,7 @@ function renderIngredientsTable(recipe, rows, total) {
     { text: fmt(raw.protein), cls: "num" },
     { text: fmt(raw.fat), cls: "num" },
     { text: fmt(raw.carbs), cls: "num" },
+    { text: fiberText(raw.fiber), cls: "num" },
     { text: cooked ? "" : (total.gi === null ? "—" : Math.round(total.gi)), cls: "num" }
   ]));
   if (cooked) {
@@ -635,6 +667,7 @@ function renderIngredientsTable(recipe, rows, total) {
       { text: fmt(total.protein), cls: "num" },
       { text: fmt(total.fat), cls: "num" },
       { text: fmt(total.carbs), cls: "num" },
+      { text: fiberText(total.fiber), cls: "num" },
       { text: total.gi === null ? "—" : Math.round(total.gi), cls: "num" }
     ]));
   }

@@ -88,6 +88,23 @@ function getFilteredProducts() {
     .sort((a, b) => (a.category || "").localeCompare(b.category || "", "ru") || a.name.localeCompare(b.name, "ru"));
 }
 
+function productFiberValue(product) {
+  const text = fiberText(product.fiber);
+  const source = typeof product.fiberSource === "string" ? product.fiberSource.split("\n")[0] : "";
+  if (!Number.isFinite(product.fiber) || !source) return { text, cls: "num" };
+  let url;
+  try { url = new URL(source); } catch { return { text, cls: "num" }; }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return { text, cls: "num" };
+  const link = document.createElement("a");
+  link.href = url.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = text;
+  link.setAttribute("aria-label", `Пищевые волокна, ${product.name}: ${text} г на 100 г. Источник`);
+  if (product.fiberNote) link.title = product.fiberNote;
+  return { node: link, cls: "num" };
+}
+
 function renderProductsView() {
   fillCategoryFilter();
 
@@ -126,6 +143,7 @@ function renderProductsView() {
       { text: fmt(product.protein), cls: "num" },
       { text: fmt(product.fat), cls: "num" },
       { text: fmt(product.carbs), cls: "num" },
+      productFiberValue(product),
       { text: product.gi ?? "—", cls: "num" },
       { text: ownUnits || "—", cls: "muted wrap" },
       { node: editBtn, cls: "actions" }
@@ -157,6 +175,8 @@ function openProductModal(product) {
     el("productProtein").value = product.protein;
     el("productFat").value = product.fat;
     el("productCarbs").value = product.carbs;
+    el("productFiber").value = product.fiber ?? "";
+    el("productFiberSource").value = product.fiberSource || "";
     el("productKcal").value = product.kcal;
     el("productWaste").value = product.waste || "";
     el("productGi").value = product.gi ?? "";
@@ -166,6 +186,8 @@ function openProductModal(product) {
     el("productCategory").value = PRODUCT_CATEGORIES[0];
     el("productNoGi").checked = false;
   }
+  el("productFiberNote").textContent = product?.fiberNote || "";
+  el("productFiberNote").classList.toggle("hidden", !product?.fiberNote);
 
   el("productGi").disabled = el("productNoGi").checked;
   syncAtwaterHint();
@@ -322,12 +344,19 @@ function handleProductSubmit(e) {
     protein: Number(el("productProtein").value) || 0,
     fat: Number(el("productFat").value) || 0,
     carbs: Number(el("productCarbs").value) || 0,
+    fiber: el("productFiber").value === "" ? null : Number(el("productFiber").value),
     gi: el("productNoGi").checked ? null : (el("productGi").value === "" ? null : Number(el("productGi").value)),
     units
   };
+  const previous = originalName ? findProduct(originalName) : existing;
+  const fiberSource = el("productFiberSource").value.trim();
+  if (fiberSource) product.fiberSource = fiberSource;
+  if (product.fiber === previous?.fiber && fiberSource === previous?.fiberSource && previous?.fiberNote) {
+    product.fiberNote = previous.fiberNote;
+  }
   const waste = clampWaste(el("productWaste").value);
   if (waste > 0) product.waste = waste;
-  if (!confirmUnitRemoval(originalName ? findProduct(originalName) : existing, product)) return;
+  if (!confirmUnitRemoval(previous, product)) return;
 
   // Переименование и обновление ссылок сохраняются вместе. При отмене
   // оставляем форму открытой, чтобы не потерять связь с рецептами.

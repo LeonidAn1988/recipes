@@ -1,5 +1,5 @@
-// Раздел «Меню»: набор блюд с нужным числом порций, сводные БЖУ за день
-// и список покупок.
+// Раздел «Меню»: набор блюд с нужным числом порций, сводные БЖУ и пищевые
+// волокна за день и список покупок.
 //
 // Рецепт пересчитывается пропорционально: коэффициент = сколько порций нужно
 // делить на то, сколько порций указано в рецепте. Ингредиенты суммируются
@@ -157,7 +157,7 @@ function updateMenuBadge() {
 // Собирает расчёт по всему меню: строки блюд, итоги дня и список покупок.
 function calcMenu(planned = menuItems) {
   const items = [];
-  const day = { kcal: 0, protein: 0, fat: 0, carbs: 0, gl: 0, complete: true };
+  const day = { kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, fiberKnown: 0, fiberComplete: true, gl: 0, complete: true };
   let carbsWithGi = 0;
   let giWeightedSum = 0;
   const shopping = new Map();
@@ -170,12 +170,16 @@ function calcMenu(planned = menuItems) {
     const base = parseServings(recipe.servings) || 1;
     const factor = item.servings / base;
 
+    const fiber = total.fiber === null || !(factor > 0) ? null : total.fiber * factor;
+    const fiberKnown = total.fiberKnown === null || !(factor > 0) ? null : total.fiberKnown * factor;
     const scaled = {
       complete: total.complete,
       kcal: total.kcal * factor,
       protein: total.protein * factor,
       fat: total.fat * factor,
       carbs: total.carbs * factor,
+      fiber: Number.isFinite(fiber) ? fiber : null,
+      fiberKnown: Number.isFinite(fiberKnown) ? fiberKnown : null,
       gl: total.gl === null ? null : total.gl * factor,
       gi: total.gi
     };
@@ -185,6 +189,9 @@ function calcMenu(planned = menuItems) {
     day.protein += scaled.protein;
     day.fat += scaled.fat;
     day.carbs += scaled.carbs;
+    if (scaled.fiber === null) day.fiber = null;
+    if (day.fiber !== null) day.fiber += scaled.fiber;
+    if (scaled.fiberKnown !== null) day.fiberKnown += scaled.fiberKnown;
     if (scaled.gl === null && scaled.carbs > 0) day.gl = null;
     if (day.gl !== null && scaled.gl !== null) day.gl += scaled.gl;
 
@@ -225,6 +232,9 @@ function calcMenu(planned = menuItems) {
 
   day.gi = carbsWithGi > 0 ? giWeightedSum / carbsWithGi : null;
   if (day.gi === null) day.gl = null;
+  day.fiberComplete = Number.isFinite(day.fiber);
+  if (!day.fiberComplete) day.fiber = null;
+  if (!Number.isFinite(day.fiberKnown)) day.fiberKnown = null;
 
   return { items, day, shopping: [...shopping.values()] };
 }
@@ -358,13 +368,17 @@ function renderMenuItems(items, day) {
 }
 
 function menuNutrients(values) {
-  return [Math.round(values.kcal), fmt(values.protein), fmt(values.fat), fmt(values.carbs), fmt(values.gl)]
+  const cells = [Math.round(values.kcal), fmt(values.protein), fmt(values.fat), fmt(values.carbs)]
     .map(text => ({ text: values.complete ? text : "—", cls: "num" }));
+  const fiber = !Number.isFinite(values.fiber) && values.fiberKnown > 0
+    ? `Учтено ${fiberText(values.fiberKnown)}` : fiberText(values.fiber);
+  cells.push({ text: fiber, cls: "num" }, { text: values.complete ? fmt(values.gl) : "—", cls: "num" });
+  return cells;
 }
 
 function renderMenuFoot(day) {
   el("menuItemsFoot").replaceChildren(buildRow([
-    { text: day.complete ? "Итого" : "Итог недоступен: неполный состав" },
+    { text: day.complete ? "Итого" : "Итого (неполный состав)" },
     { text: "" },
     ...menuNutrients(day),
     { text: "" }
@@ -375,9 +389,11 @@ function renderMenuSummary(day) {
   const wrap = el("menuSummary");
   wrap.innerHTML = "";
   if (!day.complete) {
+    wrap.appendChild(nutritionCard("Всего за день", day, { fiberOnly: true }));
     const note = document.createElement("p");
-    note.className = "hint";
-    note.textContent = "Итог меню не рассчитан: у одного или нескольких рецептов неполный состав или непроверенный импорт.";
+    note.className = "hint nutrition-note";
+    note.textContent = "КБЖУ и ГИ меню не рассчитаны: у одного или нескольких рецептов неполный состав или непроверенный импорт." +
+      (!day.fiberComplete ? " Пищевые волокна учтены только по блюдам и ингредиентам с доступными данными." : "");
     wrap.appendChild(note);
     return;
   }
@@ -406,6 +422,13 @@ function renderMenuSummary(day) {
   glCard.querySelector(".glycemic-value").textContent = fmt(day.gl);
   glCard.querySelector(".glycemic-note").textContent = day.gl === null ? "недостаточно данных по ГИ" : "сумма по блюдам меню";
   wrap.appendChild(glCard);
+
+  if (!day.fiberComplete) {
+    const note = document.createElement("p");
+    note.className = "hint nutrition-note";
+    note.textContent = "Итог пищевых волокон неполный: проверьте данные о волокнах и количествах ингредиентов в блюдах меню.";
+    wrap.appendChild(note);
+  }
 }
 
 // Отделы магазина в порядке обхода: категории продуктов сводятся к отделам.

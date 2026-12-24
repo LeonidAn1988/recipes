@@ -243,22 +243,28 @@ function grossFromNet(net, waste) {
   return net / (1 - clampWaste(waste) / 100);
 }
 
-// Считает БЖУ/ккал одного ингредиента.
+// Считает БЖУ, ккал и пищевые волокна одного ингредиента.
 function calcIngredient(ingredient) {
   const product = findProduct(ingredient.product);
   const grams = toGrams(Number(ingredient.amount) || 0, ingredient.unit, product);
 
   if (!product) {
-    return { grams, kcal: 0, protein: 0, fat: 0, carbs: 0, gi: null, known: false, group: "other", liquid: false };
+    return { grams, kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: null, gi: null, known: false, group: "other", liquid: false };
   }
 
   const k = grams / 100;
+  // Количество «по вкусу» допустимо для нулевого содержания волокон.
+  // Для остальных продуктов нужны и исходная величина на 100 г, и масса.
+  const fiber = ingredient.unit === "по вкусу" && product.fiber === 0 ? 0
+    : Number.isFinite(grams) && grams > 0 && Number.isFinite(product.fiber) && product.fiber >= 0
+      ? product.fiber * k : null;
   return {
     grams,
     kcal: product.kcal * k,
     protein: product.protein * k,
     fat: product.fat * k,
     carbs: product.carbs * k,
+    fiber: Number.isFinite(fiber) ? fiber : null,
     gi: product.gi,
     known: true,
     group: productGroup(product),
@@ -266,7 +272,21 @@ function calcIngredient(ingredient) {
   };
 }
 
-// Считает итог по рецепту: суммы БЖУ, калорийность, ГИ и ГН.
+// Опубликованный состав относится к исходному рецепту. При изменении
+// ингредиентов или приготовления используем расчёт по текущему составу.
+function publishedFiberReference(recipe) {
+  if (typeof DEFAULT_RECIPES === "undefined") return null;
+  const seed = DEFAULT_RECIPES.find(r => r.id === recipe.id && r.fiberReference);
+  if (!seed || seed.method !== recipe.method) return null;
+  const composition = r => (r.ingredients || []).map(i => [i.product, i.amount, i.unit, i.waste ?? null]);
+  const preparation = r => (r.steps || []).map(step => step.text || step);
+  if (JSON.stringify(composition(seed)) !== JSON.stringify(composition(recipe)) ||
+      JSON.stringify(preparation(seed)) !== JSON.stringify(preparation(recipe)) ||
+      recipe.ingredients.some(i => findProduct(i.product)?.custom)) return null;
+  return seed.fiberReference;
+}
+
+// Считает итог по рецепту: суммы БЖУ, калорийность, пищевые волокна, ГИ и ГН.
 //
 // rows — ингредиенты в сыром виде (как в таблице рецепта).
 // total.raw — сумма по сырым продуктам; total — после тепловой обработки
@@ -300,6 +320,9 @@ function calcRecipe(recipe) {
       protein: r.protein - lost.protein,
       fat: r.fat - lost.fat,
       carbs: r.carbs - lost.carbs,
+      // Волокна считаем по исходной закладке: таблица потерь БЖУ
+      // не задаёт коэффициентов для пищевых волокон.
+      fiber: r.fiber,
       kcal: Math.max(0, r.kcal - lost.protein * KCAL_PER_G.protein - lost.fat * KCAL_PER_G.fat - lost.carbs * KCAL_PER_G.carbs)
     };
 
@@ -327,6 +350,16 @@ function calcRecipe(recipe) {
       !(ing.unit === "по вкусу" && findProduct(ing.product)?.kcal === 0 &&
         findProduct(ing.product)?.protein === 0 && findProduct(ing.product)?.fat === 0 &&
         findProduct(ing.product)?.carbs === 0)));
+
+  // Полнота расчёта волокон независима от полноты БЖУ. Например, масло
+  // по вкусу даёт ноль волокон, хотя его вклад в калорийность неизвестен.
+  total.fiberMissing = [...new Set((recipe.ingredients || [])
+    .filter((_, i) => rows[i].fiber === null).map(ing => ing.product))];
+  const fiberSum = rows.reduce((sum, r) => sum + (r.fiber ?? 0), 0);
+  total.fiberKnown = rows.some(r => r.fiber !== null) && Number.isFinite(fiberSum) &&
+    recipe.nutritionReview?.status !== "needs-review" ? fiberSum : null;
+  total.fiberComplete = total.fiberKnown !== null && !total.fiberMissing.length;
+  total.fiber = raw.fiber = total.fiberComplete ? fiberSum : null;
 
   // Калорийность по Атуотеру — как перекрёстная проверка табличных значений.
   total.kcalAtwater = total.protein * KCAL_PER_G.protein
@@ -356,6 +389,17 @@ function calcRecipe(recipe) {
   total.yieldMeasured = measured > 0;
   total.yieldGrams = measured || estimatedYield;
 
+  // При отсутствии данных об ингредиенте допустима опубликованная величина
+  // готового исходного блюда. Итог и порцию оцениваем по выходу этой партии.
+  if (!total.fiberComplete && total.complete && total.yieldGrams > 0 && Number.isFinite(total.yieldGrams)) {
+    const reference = publishedFiberReference(recipe);
+    if (reference) {
+      total.fiber = total.fiberKnown = reference.per100g * total.yieldGrams / 100;
+      total.fiberComplete = true;
+      total.fiberReference = reference;
+    }
+  }
+
   const servings = parseServings(recipe.servings);
   total.servings = servings;
 
@@ -366,6 +410,8 @@ function calcRecipe(recipe) {
       protein: total.protein / servings,
       fat: total.fat / servings,
       carbs: total.carbs / servings,
+      fiber: total.fiber === null ? null : total.fiber / servings,
+      fiberKnown: total.fiberKnown === null ? null : total.fiberKnown / servings,
       gl: total.gl !== null ? total.gl / servings : null
     };
   }
@@ -374,7 +420,9 @@ function calcRecipe(recipe) {
     kcal: total.kcal / total.yieldGrams * 100,
     protein: total.protein / total.yieldGrams * 100,
     fat: total.fat / total.yieldGrams * 100,
-    carbs: total.carbs / total.yieldGrams * 100
+    carbs: total.carbs / total.yieldGrams * 100,
+    fiber: total.fiber === null || !Number.isFinite(total.yieldGrams) ? null : total.fiber / total.yieldGrams * 100,
+    fiberKnown: total.fiberKnown === null || !Number.isFinite(total.yieldGrams) ? null : total.fiberKnown / total.yieldGrams * 100
   } : null;
 
   return { rows, total };

@@ -466,6 +466,21 @@ a { color: var(--accent-ink); text-underline-offset: 0.15em; }
   background: var(--macro-color);
 }
 
+.nutrition-fiber {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.5rem;
+  margin-top: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.nutrition-fiber b { color: var(--text); font-weight: 600; }
+.nutrition-card-title + .nutrition-fiber { padding-top: 0; margin-top: 0.2rem; border-top: none; }
+
 .glycemic-block {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -852,6 +867,7 @@ a { color: var(--accent-ink); text-underline-offset: 0.15em; }
 #recipeForm textarea,
 #recipeForm select,
 #productForm input,
+#productForm textarea,
 #productForm select,
 #syncForm input,
 #tinctureForm input,
@@ -873,6 +889,13 @@ a { color: var(--accent-ink); text-underline-offset: 0.15em; }
 #productForm .checkbox-label input {
   width: auto;
   margin-top: 0;
+}
+
+.fiber-source-label {
+  display: block;
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
 }
 
 
