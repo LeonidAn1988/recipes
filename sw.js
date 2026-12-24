@@ -1,8 +1,9 @@
 // deploy.sh обновляет эту версию и метки ресурсов в HTML одновременно.
 // При отдельной выкладке версия должна совпадать с ?v= у css/style.css.
-const SHELL_VERSION = "20261224225322";
+const SHELL_VERSION = "20261225004720";
 const ROOT = new URL(self.registration.scope);
 const INDEX = new URL("index.html", ROOT);
+const TRANSFER = new URL("transfer.html", ROOT);
 const MANIFEST = new URL("manifest.webmanifest", ROOT);
 const SHELL_PREFIX = "recipes-shell:" + ROOT.href + ":";
 const SHELL_CACHE = SHELL_PREFIX + SHELL_VERSION;
@@ -39,24 +40,27 @@ async function fetchAsset(url) {
 
 async function installShell() {
   // INDEX появляется в кэше последним. Уже сохранённый релиз переиспользуем.
-  if (await caches.match(INDEX, { cacheName: SHELL_CACHE })) return;
+  if (await caches.match(INDEX, { cacheName: SHELL_CACHE }) &&
+      await caches.match(TRANSFER, { cacheName: SHELL_CACHE })) return;
 
-  const [page, manifest] = await Promise.all([ROOT, MANIFEST].map(url => fetch(freshResource(url))));
-  if (!page.ok || !manifest.ok) throw new Error("Не удалось скачать оболочку книги");
+  const [page, manifest, migration] = await Promise.all([ROOT, MANIFEST, TRANSFER].map(url => fetch(freshResource(url))));
+  if (!page.ok || !manifest.ok || !migration.ok || !migration.headers.get("Content-Type")?.startsWith("text/html")) {
+    throw new Error("Не удалось скачать оболочку книги и страницу переноса");
+  }
 
-  const html = await page.clone().text();
+  const html = await page.clone().text() + "\n" + await migration.clone().text();
   const icons = (await manifest.clone().json()).icons || [];
   // Сохраняем URL точно как в HTML, включая раздельные версии CSS и JS.
   const links = html.matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)\s*=\s*(["'])([^"']+)\1/gi);
   const urls = [...Array.from(links, match => match[2]), ...icons.map(icon => icon.src)]
     .map(path => new URL(path, ROOT))
     .filter(shellAsset);
-  const stylesheet = urls.find(url => localPath(url) === "css/style.css");
-  if (stylesheet?.searchParams.get("v") !== SHELL_VERSION) {
+  const stylesheets = urls.filter(url => localPath(url) === "css/style.css");
+  if (stylesheets.length < 2 || stylesheets.some(url => url.searchParams.get("v") !== SHELL_VERSION)) {
     throw new Error("Версии HTML и service worker не совпадают");
   }
-  if (!urls.some(url => localPath(url) === "js/app.js")) {
-    throw new Error("В оболочке отсутствует скрипт приложения");
+  if (!urls.some(url => localPath(url) === "js/app.js") || !urls.some(url => localPath(url) === "js/transfer.js")) {
+    throw new Error("В оболочке отсутствуют скрипты приложения или переноса");
   }
 
   const resources = [...new Set(urls.map(url => url.href))].map(url => new URL(url));
@@ -67,6 +71,7 @@ async function installShell() {
       await cache.put(url, responses[index]);
     }
     await cache.put(MANIFEST, manifest);
+    await cache.put(TRANSFER, migration);
     await cache.put(INDEX, page);
   } catch (error) {
     await caches.delete(SHELL_CACHE);
@@ -116,6 +121,8 @@ self.addEventListener("fetch", event => {
   if (path === null) return;
   if (request.mode === "navigate" && (path === "" || path === "index.html")) {
     event.respondWith(shellResponse(INDEX, request));
+  } else if (request.mode === "navigate" && path === "transfer.html") {
+    event.respondWith(shellResponse(TRANSFER, request));
   } else if (shellAsset(url) || url.href === MANIFEST.href) {
     event.respondWith(shellResponse(request, request));
   } else if (request.destination === "image" && path.startsWith("img/") && !url.search) {

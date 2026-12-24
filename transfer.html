@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Перенос книги рецептов</title>
+  <link rel="stylesheet" href="css/style.css?v=20261225004720">
+  <style>
+    .transfer-page { max-width: 720px; margin-inline: auto; }
+    .transfer-page section { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; margin-block: 1rem; }
+    .transfer-page h1, .transfer-page h2 { margin-top: 0; line-height: 1.3; }
+    .transfer-page h1 { font-size: 1.7rem; }
+    .transfer-page h2 { font-size: 1.3rem; }
+    .transfer-page label { display: block; margin-block: .8rem; }
+    .transfer-page input[type=file] { display: block; margin-block: .6rem; width: 100%; }
+    .transfer-page [hidden] { display: none; }
+    .transfer-page .result { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .transfer-page a.btn { display: inline-block; text-decoration: none; }
+  </style>
+</head>
+<body>
+<main class="page transfer-page">
+  <h1>Перенос книги рецептов</h1>
+  <p>Откройте настройки книги и перейдите сюда на каждом устройстве, где пользовались старым адресом. Если подключено облако, дождитесь завершения синхронизации. Закройте остальные окна книги, чтобы во время переноса не изменялись данные.</p>
+  <section>
+    <h2>1. Скачать полную копию</h2>
+    <p>В файл входят рецепты и все семейные разделы, дневники, фотографии готовок, корзина, черновики, таймеры и настройки этого устройства. Файл остаётся на устройстве: в нём есть личные записи, храните его в безопасном месте. Токен облака в файл не входит.</p>
+    <p id="transferHere" class="hint"></p>
+    <button id="transferExport" type="button" class="btn btn-primary">Скачать полную копию</button>
+    <p id="transferExportStatus" class="result" role="status" aria-live="polite"></p>
+  </section>
+  <section>
+    <h2>2. Восстановить на этом адресе</h2>
+    <p>Выберите полную копию старой книги. При различающихся записях приложение остановит перенос и покажет, где найден конфликт. Сначала сохраните отдельную копию этого адреса, если уже пользовались им.</p>
+    <label for="transferFile">Файл полной копии</label>
+    <input id="transferFile" type="file" accept="application/json,.json">
+    <p id="transferPreview" class="result" role="status" aria-live="polite"></p>
+    <label id="transferConfirmWrap" hidden><input id="transferConfirm" type="checkbox"> Я сохранил отдельную копию данных этого адреса.</label>
+    <button id="transferImport" type="button" class="btn btn-primary" disabled>Восстановить копию</button>
+    <p id="transferImportStatus" class="result" role="status" aria-live="polite"></p>
+  </section>
+  <p><a id="transferOther" class="btn btn-secondary" href="https://recipes.leo-workbench.msk.ru/transfer.html">Перейти на новый адрес</a> <a class="btn btn-secondary" href="./">Открыть книгу на этом адресе</a></p>
+  <p class="hint">После переноса откройте книгу и проверьте свои записи и фотографии. Чтобы продолжить облачную синхронизацию, подключите прежний токен GitHub. Сохраните исходный файл и старую копию книги до завершения проверки.</p>
+</main>
+<script src="js/products.js?v=20261225004720"></script>
+<script src="js/recipes.js?v=20261225004720"></script>
+<script src="js/store.js?v=20261225004720"></script>
+<script src="js/nutrition.js?v=20261225004720"></script>
+<script src="js/transfer.js?v=20261225004720"></script>
+</body>
+</html>
