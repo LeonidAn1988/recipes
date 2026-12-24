@@ -253,9 +253,9 @@ function calcIngredient(ingredient) {
   }
 
   const k = grams / 100;
-  // Количество «по вкусу» допустимо для нулевого содержания волокон.
-  // Для остальных продуктов нужны и исходная величина на 100 г, и масса.
-  const fiber = ingredient.unit === "по вкусу" && product.fiber === 0 ? 0
+  // Если волокон в продукте нет, их количество равно нулю даже без
+  // точной массы (например, лёд в смузи). Для остальных нужна масса.
+  const fiber = product.fiber === 0 ? 0
     : Number.isFinite(grams) && grams > 0 && Number.isFinite(product.fiber) && product.fiber >= 0
       ? product.fiber * k : null;
   return {
@@ -392,11 +392,17 @@ function calcRecipe(recipe) {
   total.yieldMeasured = measured > 0;
   total.yieldGrams = measured || estimatedYield;
 
-  // При отсутствии данных об ингредиенте допустима опубликованная величина
-  // готового исходного блюда. Итог и порцию оцениваем по выходу этой партии.
-  if (!total.fiberComplete && total.complete && total.yieldGrams > 0 && Number.isFinite(total.yieldGrams)) {
-    const reference = publishedFiberReference(recipe);
-    if (reference) {
+  // Опубликованные волокна на порцию исходного блюда применимы и тогда,
+  // когда не все отдельные продукты есть в справочнике. Массу готового
+  // блюда при неполном расчёте пользователь должен указать отдельно.
+  const reference = recipe.nutritionReview?.status === "needs-review" ? null : publishedFiberReference(recipe);
+  if (Number.isFinite(reference?.perServing) && reference.perServing >= 0 &&
+      Number.isFinite(reference.servings) && reference.servings > 0) {
+    total.fiber = total.fiberKnown = reference.perServing * reference.servings;
+    total.fiberComplete = true;
+    total.fiberReference = reference;
+  } else if (!total.fiberComplete && total.complete && total.yieldGrams > 0 && Number.isFinite(total.yieldGrams)) {
+    if (Number.isFinite(reference?.per100g)) {
       total.fiber = total.fiberKnown = reference.per100g * total.yieldGrams / 100;
       total.fiberComplete = true;
       total.fiberReference = reference;
@@ -420,13 +426,14 @@ function calcRecipe(recipe) {
     };
   }
 
+  const fiberYieldKnown = total.complete || total.yieldMeasured;
   total.per100g = total.yieldGrams > 0 ? {
     kcal: total.kcal / total.yieldGrams * 100,
     protein: total.protein / total.yieldGrams * 100,
     fat: total.fat / total.yieldGrams * 100,
     carbs: total.carbs / total.yieldGrams * 100,
-    fiber: total.fiber === null || !Number.isFinite(total.yieldGrams) ? null : total.fiber / total.yieldGrams * 100,
-    fiberKnown: total.fiberKnown === null || !Number.isFinite(total.yieldGrams) ? null : total.fiberKnown / total.yieldGrams * 100
+    fiber: !fiberYieldKnown || total.fiber === null || !Number.isFinite(total.yieldGrams) ? null : total.fiber / total.yieldGrams * 100,
+    fiberKnown: !fiberYieldKnown || total.fiberKnown === null || !Number.isFinite(total.yieldGrams) ? null : total.fiberKnown / total.yieldGrams * 100
   } : null;
 
   return { rows, total };

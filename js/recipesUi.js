@@ -575,10 +575,16 @@ function fiberText(value) {
 function renderFiberNote(container, total) {
   const note = document.createElement("p");
   note.className = "hint nutrition-note";
-  if (total.fiberReference) {
+  if (Number.isFinite(total.fiberReference?.perServing)) {
+    note.textContent = `Пищевые волокна — ${fiberText(total.fiberReference.perServing)} г на исходную порцию по данным источника. ` +
+      (total.complete || total.yieldMeasured
+        ? "Значение на 100 г рассчитано по выходу блюда."
+        : "Для значения на 100 г укажите взвешенный выход готового блюда.");
+  } else if (total.fiberReference) {
     note.textContent = `Пищевые волокна — ${fiberText(total.fiberReference.per100g)} г на 100 г по опубликованным данным исходного рецепта. Порция и весь объём рассчитаны по выходу блюда.`;
   } else if (Number.isFinite(total.fiber)) {
-    note.textContent = "Пищевые волокна — оценка по ингредиентам и выходу блюда без отдельной поправки на тепловую обработку.";
+    note.textContent = "Пищевые волокна — оценка по ингредиентам без отдельной поправки на тепловую обработку." +
+      (total.complete || total.yieldMeasured ? "" : " Для расчёта на 100 г укажите взвешенный выход готового блюда.");
   } else {
     const missing = [...new Set(total.fiberMissing || [])];
     note.textContent = missing.length

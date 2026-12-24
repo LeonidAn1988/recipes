@@ -104,7 +104,7 @@ const browserName = process.env.RECIPES_BROWSER || 'chromium';
     const recovered = await target.evaluate(() => loadRecipes().map(r => r.id));
     assert.ok(recovered.includes('my-recipe'));
     assert.equal(await target.evaluate(() => loadRecipes().find(r => r.id === DEFAULT_RECIPES[1].id).title), 'Семейная версия встроенного рецепта');
-    assert.equal(recovered.length, 79);
+    assert.equal(recovered.length, await target.evaluate(() => DEFAULT_RECIPES.length));
     const repeated = await target.evaluate(async file => {
       const prepared = deviceTransfer.plan(file, await deviceTransfer.snapshot());
       return prepared.conflicts;

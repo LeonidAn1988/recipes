@@ -1,6 +1,6 @@
 // deploy.sh обновляет эту версию и метки ресурсов в HTML одновременно.
 // При отдельной выкладке версия должна совпадать с ?v= у css/style.css.
-const SHELL_VERSION = "20261225004720";
+const SHELL_VERSION = "20261225025419";
 const ROOT = new URL(self.registration.scope);
 const INDEX = new URL("index.html", ROOT);
 const TRANSFER = new URL("transfer.html", ROOT);

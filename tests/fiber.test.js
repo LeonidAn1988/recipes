@@ -44,6 +44,10 @@ test("Нулевые волокна по вкусу не блокируют от
   assert.equal(withOil.complete, false);
   assert.equal(withOil.fiberComplete, true);
   near(withOil.fiber, 2.4);
+  assert.equal(withOil.per100g.fiber, null);
+  const withIce = calcRecipe(recipe("water", [...measured, ingredient("Вода", 2, "кубик")])).total;
+  near(withIce.fiber, 2.4);
+  assert.equal(withIce.per100g.fiber, null);
   const partial = calcRecipe(recipe("partial", [...measured, ingredient("Перец чёрный молотый", 0, "по вкусу")])).total;
   assert.equal(partial.fiber, null);
   near(partial.fiberKnown, 2.4);
@@ -82,9 +86,33 @@ test("Опубликованное значение исходного блюд�
   context.setCustomProducts([]);
 });
 
+test("Опубликованные волокна на порцию сохраняются при неполном справочнике", () => {
+  const dish = recipe("published-serving", [ingredient("Яблоко", 100), ingredient("Продукт без массы", 1, "чашка")], {
+    steps: [{ text: "Приготовить" }],
+    fiberReference: { perServing: 3, servings: 2, source: "https://example.test/recipe" }
+  });
+  DEFAULT_RECIPES.push(dish);
+  try {
+    const result = calcRecipe(dish).total;
+    assert.equal(result.complete, false);
+    near(result.fiber, 6);
+    near(result.perServing.fiber, 3);
+    assert.equal(result.per100g.fiber, null);
+    near(calcRecipe({ ...dish, yieldGrams: 250 }).total.per100g.fiber, 2.4);
+    near(calcRecipe({ ...dish, servings: "4" }).total.perServing.fiber, 1.5);
+    context.setRecipes([dish]);
+    near(calcMenu([{ recipeId: dish.id, servings: 1.5 }]).day.fiber, 4.5);
+    assert.equal(calcRecipe({ ...dish, steps: [{ text: "Изменено" }] }).total.fiber, null);
+  } finally {
+    DEFAULT_RECIPES.pop();
+    context.setRecipes(DEFAULT_RECIPES);
+  }
+});
+
 test("Справочник сохраняет источник каждого значения, старые личные продукты остаются совместимы", () => {
   assert.ok(BUILTIN_PRODUCTS.every(p => p.fiberSource && (p.fiber === null || Number.isFinite(p.fiber))));
-  assert.deepEqual(BUILTIN_PRODUCTS.filter(p => p.fiber === null).map(p => p.name).join(", "), "Сироп топинамбура");
+  assert.deepEqual([...BUILTIN_PRODUCTS.filter(p => p.fiber === null).map(p => p.name)].sort(),
+    ["Батат очищенный", "Мука пшеничная I сорт", "Свёкла сырая очищенная", "Сироп топинамбура", "Тархун свежий"].sort());
   const custom = { name: "Свой продукт", kcal: 100, protein: 1, fat: 2, carbs: 10 };
   assert.equal(isValidProduct(custom), true);
   assert.equal(isValidProduct({ ...custom, fiber: 0, fiberSource: "Этикетка" }), true);
