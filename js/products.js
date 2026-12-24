@@ -247,7 +247,100 @@ const BUILTIN_PRODUCTS = [
   { name: "Миндальный напиток без сахара", category: "Напитки", kcal: 10.4, protein: 0.42, fat: 0.83, carbs: 0.42, gi: null, units: { "мл": 1, "стакан": 240 } },
   { name: "Сок апельсиновый", category: "Напитки", kcal: 45, protein: 0.7, fat: 0.2, carbs: 10.4, gi: 50, units: { "мл": 1, "стакан": 250 } },
   { name: "Кофе чёрный без сахара", category: "Напитки", kcal: 2, protein: 0.1, fat: 0, carbs: 0.3, gi: null, units: { "мл": 1, "стакан": 250 } },
-  { name: "Какао-порошок", category: "Напитки", kcal: 289, protein: 24.3, fat: 15, carbs: 35, gi: 25, units: { "ст.л.": 6, "ч.л.": 2 } }
+  { name: "Какао-порошок", category: "Напитки", kcal: 289, protein: 24.3, fat: 15, carbs: 35, gi: 25, units: { "ст.л.": 6, "ч.л.": 2 } },
+
+  // Детская подборка: справочные КБЖУ на 100 г (углеводы USDA включают волокна).
+  // USDA FoodData Central SR Legacy: https://fdc.nal.usda.gov/download-datasets/
+  // USDA FDC 171317 — Spices, basil, dried.
+  { name: "Базилик сушёный", category: "Масла, соусы и специи", kcal: 233.0, protein: 22.98, fat: 4.07, carbs: 47.75, gi: null, units: {"ч.л.": 0.7, "ст.л.": 2.1} },
+  // USDA FDC 168482 — Sweet potato, raw, unprepared (Includes foods for USDA's Food Distribution Program). Вес нетто; USDA Food Buying Guide — выход сырого очищенного батата 80%.
+  { name: "Батат", category: "Овощи и грибы", kcal: 86.0, protein: 1.57, fat: 0.05, carbs: 20.12, gi: null, units: {}, waste: 20 },
+  // USDA FDC 170016 — Peas, green, frozen, unprepared (Includes foods for USDA's Food Distribution Program).
+  { name: "Горошек зелёный замороженный", category: "Овощи и грибы", kcal: 77.0, protein: 5.22, fat: 0.4, carbs: 13.62, gi: null, units: {} },
+  // Этикетка Bornier по https://vkusvill.ru/goods/gorchitsa-bornier-dizhonskaya-370-g-82500/.
+  { name: "Горчица дижонская", category: "Масла, соусы и специи", kcal: 149, protein: 7.2, fat: 11.5, carbs: 3.2, gi: null, units: {"ст.л.": 15, "ч.л.": 5} },
+  // USDA FDC 170926 — Spices, ginger, ground.
+  { name: "Имбирь молотый", category: "Масла, соусы и специи", kcal: 335.0, protein: 8.98, fat: 4.24, carbs: 71.62, gi: null, units: {"ч.л.": 1.8, "ст.л.": 5.2} },
+  // USDA FDC 170902 — Yogurt, Greek, vanilla, nonfat.
+  { name: "Йогурт греческий ванильный обезжиренный", category: "Молочные и яйца", kcal: 78.0, protein: 8.64, fat: 0.18, carbs: 10.37, gi: null, units: {} },
+  // USDA FDC 170886 — Yogurt, plain, low fat.
+  { name: "Йогурт натуральный нежирный", category: "Молочные и яйца", kcal: 63.0, protein: 5.25, fat: 1.55, carbs: 7.04, gi: null, units: {"ст.л.": 15, "мл": 1} },
+  // USDA FDC 170922 — Spices, coriander seed.
+  { name: "Кориандр молотый", category: "Масла, соусы и специи", kcal: 298.0, protein: 12.37, fat: 17.77, carbs: 54.99, gi: null, units: {"ч.л.": 1.8, "ст.л.": 5} },
+  // USDA FDC 167747 — Lemon juice, raw.
+  { name: "Лимонный сок", category: "Фрукты и ягоды", kcal: 22.0, protein: 0.35, fat: 0.24, carbs: 6.9, gi: null, units: {"мл": 1.03, "ст.л.": 15, "ч.л.": 5} },
+  // USDA FDC 170002 — Onions, dehydrated flakes.
+  { name: "Лук сушёный хлопьями", category: "Масла, соусы и специи", kcal: 349.0, protein: 8.95, fat: 0.46, carbs: 83.28, gi: null, units: {"ст.л.": 5} },
+  // USDA FDC 169738 — Pasta, whole-wheat, dry (Includes foods for USDA's Food Distribution Program).
+  { name: "Макароны цельнозерновые (сухие)", category: "Крупы и мучное", kcal: 352.0, protein: 13.87, fat: 2.93, carbs: 73.37, gi: null, units: {} },
+  // USDA FDC 171436 — Margarine, regular, 80% fat, composite, tub, with salt, with added vitamin D. Справочно для мягкого маргарина 80%, выбирать негидрогенизированный; конкретный продукт сверять с этикеткой.
+  { name: "Маргарин мягкий", category: "Масла, соусы и специи", kcal: 713.0, protein: 0.22, fat: 80.17, carbs: 0.75, gi: null, units: {"ст.л.": 14, "ч.л.": 4.7} },
+  // USDA FDC 170872 — Milk, lowfat, fluid, 1% milkfat, with added vitamin A and vitamin D.
+  { name: "Молоко 1%", category: "Молочные и яйца", kcal: 42.0, protein: 3.37, fat: 0.97, carbs: 4.99, gi: null, units: {"мл": 1, "стакан": 250} },
+  // Этикетка https://prostokvashino.ru/product/moloko-pasterizovannoe-1-5-930-ml/.
+  { name: "Молоко 1.5%", category: "Молочные и яйца", kcal: 44, protein: 3, fat: 1.5, carbs: 4.7, gi: null, units: {"мл": 1, "стакан": 250} },
+  // USDA FDC 168893 — Wheat flour, whole-grain (Includes foods for USDA's Food Distribution Program).
+  { name: "Мука пшеничная цельнозерновая", category: "Крупы и мучное", kcal: 340.0, protein: 13.21, fat: 2.5, carbs: 71.97, gi: null, units: {"ст.л.": 7.5, "ч.л.": 2.5, "стакан": 127} },
+  // USDA FDC 173801 — Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained, rinsed in tap water.
+  { name: "Нут консервированный (без жидкости)", category: "Бобовые", kcal: 138.0, protein: 7.04, fat: 2.47, carbs: 22.87, gi: null, units: {} },
+  // USDA FDC 171583 — Soup, vegetable broth, ready to serve.
+  { name: "Овощной бульон", category: "Масла, соусы и специи", kcal: 5.0, protein: 0.24, fat: 0.07, carbs: 0.93, gi: null, units: {"мл": 1, "стакан": 250} },
+  // USDA FDC 168558 — Pickles, cucumber, dill or kosher dill. Приближение по маринованным огурцам, мелкий корнишон около 15 г.
+  { name: "Огурцы маринованные корнишоны", category: "Овощи и грибы", kcal: 12.0, protein: 0.5, fat: 0.3, carbs: 2.41, gi: null, units: {"шт": 15} },
+  // USDA FDC 171328 — Spices, oregano, dried.
+  { name: "Орегано сушёный", category: "Масла, соусы и специи", kcal: 265.0, protein: 9.0, fat: 4.28, carbs: 68.92, gi: null, units: {"ч.л.": 1} },
+  // Пищевая ценность Land-Leben Whole Wheat Breadcrumbs https://www.land-leben.com/en/product/whole-wheat-breadcrumbs/; масса ложки оценочная.
+  { name: "Панировочные сухари цельнозерновые", category: "Крупы и мучное", kcal: 370, protein: 14, fat: 1.3, carbs: 73, gi: null, units: {"ст.л.": 7} },
+  // USDA FDC 171329 — Spices, paprika. Макросы обычной паприки как приближение для копчёной.
+  { name: "Паприка копчёная", category: "Масла, соусы и специи", kcal: 282.0, protein: 14.14, fat: 12.89, carbs: 53.99, gi: null, units: {"ч.л.": 2.3} },
+  // USDA FDC 170138 — Tomatoes, red, ripe, canned, packed in tomato juice, no salt added.
+  { name: "Помидоры в собственном соку без соли", category: "Овощи и грибы", kcal: 16.0, protein: 0.79, fat: 0.25, carbs: 3.47, gi: null, units: {"мл": 1} },
+  // USDA FDC 170501 — Tomatoes, crushed, canned. Макронутриенты стандартных измельчённых томатов; содержание соли зависит от производителя.
+  { name: "Помидоры измельчённые консервированные без соли", category: "Овощи и грибы", kcal: 32.0, protein: 1.64, fat: 0.28, carbs: 7.29, gi: null, units: {} },
+  // USDA FDC 170457 — Tomatoes, red, ripe, raw, year round average. Справочные макросы свежих томатов (в записи также есть мера для черри).
+  { name: "Помидоры черри", category: "Овощи и грибы", kcal: 18.0, protein: 0.88, fat: 0.2, carbs: 3.89, gi: null, units: {"шт": 17} },
+  // USDA FDC 171331 — Spices, poultry seasoning. Справочная смесь трав и пряностей; выбирать без остроты и избытка соли, фактическое КБЖУ по этикетке.
+  { name: "Приправа для курицы", category: "Масла, соусы и специи", kcal: 307.0, protein: 9.59, fat: 7.53, carbs: 65.59, gi: null, units: {"ч.л.": 1.5} },
+  // USDA FDC 171695 — Applesauce, canned, unsweetened, without added ascorbic acid (Includes foods for USDA's Food Distribution Program).
+  { name: "Пюре яблочное без сахара", category: "Фрукты и ягоды", kcal: 42.0, protein: 0.17, fat: 0.1, carbs: 11.27, gi: null, units: {"стакан": 206, "мл": 1.03, "ст.л.": 15.5} },
+  // USDA FDC 169704 — Rice, brown, long-grain, cooked (Includes foods for USDA's Food Distribution Program).
+  { name: "Рис бурый (варёный)", category: "Крупы и мучное", kcal: 123.0, protein: 2.74, fat: 0.97, carbs: 25.58, gi: null, units: {} },
+  // USDA FDC 168833 — Sugars, brown. Утрамбованные ложки по USDA.
+  { name: "Сахар коричневый", category: "Сахар и сладости", kcal: 380.0, protein: 0.12, fat: 0.0, carbs: 98.09, gi: null, units: {"ст.л.": 13.8, "ч.л.": 4.6} },
+  // USDA FDC 169414 — Seeds, flaxseed.
+  { name: "Семена льна молотые", category: "Орехи и семена", kcal: 534.0, protein: 18.29, fat: 42.16, carbs: 28.88, gi: null, units: {"ст.л.": 7, "ч.л.": 2.5} },
+  // Этикетка ООО ТОПИДАР https://vkusvill.ru/goods/sirop-topinambura-19392/; масса ложки оценочная.
+  { name: "Сироп топинамбура", category: "Сахар и сладости", kcal: 278, protein: 0, fat: 0, carbs: 69.5, gi: null, units: {"ст.л.": 20} },
+  // USDA FDC 170858 — Cream, fluid, light whipping. Округлённая жирность 30%.
+  { name: "Сливки 30%", category: "Молочные и яйца", kcal: 292.0, protein: 2.17, fat: 30.91, carbs: 2.96, gi: null, units: {"мл": 1, "ст.л.": 15} },
+  // USDA FDC 170425 — Peas and carrots, frozen, unprepared.
+  { name: "Смесь зелёного горошка и моркови замороженная", category: "Овощи и грибы", kcal: 53.0, protein: 3.4, fat: 0.47, carbs: 11.15, gi: null, units: {} },
+  // Этикетка Philadelphia Garlic & Herbs https://www.sainsburys.co.uk/groceries/product/philadelphia-garlic-herbs-soft-cream-cheese-165g.
+  { name: "Сыр творожный нежирный с чесноком и зеленью", category: "Молочные и яйца", kcal: 142, protein: 7.2, fat: 10, carbs: 5.3, gi: null, units: {} },
+  // USDA FDC 173420 — Cheese, feta.
+  { name: "Сыр фета", category: "Молочные и яйца", kcal: 265.0, protein: 14.21, fat: 21.49, carbs: 3.88, gi: null, units: {} },
+  // USDA FDC 170189 — Seeds, sesame butter, tahini, from roasted and toasted kernels (most common type).
+  { name: "Тахини", category: "Орехи и семена", kcal: 595.0, protein: 17.0, fat: 53.76, carbs: 21.19, gi: null, units: {"ст.л.": 15} },
+  // USDA FDC 170918 — Spices, caraway seed.
+  { name: "Тмин молотый", category: "Масла, соусы и специи", kcal: 333.0, protein: 19.77, fat: 14.59, carbs: 49.9, gi: null, units: {"ч.л.": 2.1} },
+  // USDA FDC 171790 — Beef, ground, 95% lean meat / 5% fat, raw. Сырой фарш, 95% мяса / 5% жира.
+  { name: "Фарш говяжий особо нежирный", category: "Мясо, птица, рыба", kcal: 137.0, protein: 21.41, fat: 5.0, carbs: 0.0, gi: null, units: {} },
+  // USDA FDC 175203 — Beans, white, mature seeds, cooked, boiled, without salt. Приближение по белой фасоли, отваренной без соли, для промытой консервированной фасоли.
+  { name: "Фасоль белая консервированная (без жидкости)", category: "Бобовые", kcal: 139.0, protein: 9.73, fat: 0.35, carbs: 25.09, gi: null, units: {} },
+  // USDA FDC 173735 — Beans, black, mature seeds, cooked, boiled, without salt. Приближение по чёрной фасоли, отваренной без соли, для промытой консервированной фасоли.
+  { name: "Фасоль чёрная консервированная (без жидкости)", category: "Бобовые", kcal: 132.0, protein: 8.86, fat: 0.54, carbs: 23.71, gi: null, units: {} },
+  // USDA FDC 170932 — Spices, pepper, red or cayenne. Приближение по сушёному красному перцу.
+  { name: "Хлопья острого красного перца", category: "Масла, соусы и специи", kcal: 318.0, protein: 12.01, fat: 17.27, carbs: 56.63, gi: null, units: {"ч.л.": 1.8} },
+  // USDA FDC 167749 — Lemon peel, raw.
+  { name: "Цедра лимона", category: "Фрукты и ягоды", kcal: 47.0, protein: 1.5, fat: 0.3, carbs: 16.0, gi: null, units: {"ст.л.": 6, "ч.л.": 2} },
+  // USDA FDC 172421 — Lentils, mature seeds, cooked, boiled, without salt. Приближение по чечевице, отваренной без соли, для промытой консервированной чечевицы.
+  { name: "Чечевица консервированная (без жидкости)", category: "Бобовые", kcal: 116.0, protein: 9.02, fat: 0.38, carbs: 20.13, gi: null, units: {} },
+  // USDA FDC 172420 — Lentils, raw. Справочные значения сухой чечевицы, сортовые различия не учтены.
+  { name: "Чечевица красная (сухая)", category: "Бобовые", kcal: 352.0, protein: 24.63, fat: 1.06, carbs: 63.35, gi: null, units: {} },
+  // USDA FDC 172420 — Lentils, raw. Справочные значения сухой чечевицы, сортовые различия не учтены.
+  { name: "Чечевица коричневая (сухая)", category: "Бобовые", kcal: 352.0, protein: 24.63, fat: 1.06, carbs: 63.35, gi: null, units: {} },
+  // Среднее равных долей замороженных ягод без сахара — USDA FDC 171710, 168209, 173950; фактическое соотношение зависит от смеси.
+  { name: "Ягодная смесь замороженная (черника, ежевика, малина)", category: "Фрукты и ягоды", kcal: 57.0, protein: 0.92, fat: 0.63, carbs: 13.46, gi: null, units: {} }
 ];
 
 // Нормы отходов при холодной обработке, % от веса до очистки (брутто).
