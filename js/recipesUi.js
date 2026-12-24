@@ -525,6 +525,17 @@ function renderNutrition(total, recipe = null) {
     : `${methodLabel(total.method)}: учтены потери при тепловой обработке — ${Math.round(total.raw.kcal - total.kcal)} ккал на всё блюдо. ${yieldText}`;
   summaryEl.appendChild(note);
   renderFiberNote(summaryEl, total);
+  const giMethodNote = document.createElement("p");
+  giMethodNote.className = "hint nutrition-note";
+  giMethodNote.textContent = "ГИ и ГН — расчёт по справочным измерениям отдельных продуктов; фактический ГИ зависит от сорта и приготовления.";
+  summaryEl.appendChild(giMethodNote);
+  const variants = [...new Set((recipe?.ingredients || []).map(i => findProduct(i.product)).filter(p => p?.nutritionVariant).map(p => `${p.name} — ${p.nutritionVariant.toLowerCase()}`))];
+  if (variants.length) {
+    const variantNote = document.createElement("p");
+    variantNote.className = "hint nutrition-note";
+    variantNote.textContent = `Для расчёта использованы следующие виды продуктов: ${variants.join("; ")}.`;
+    summaryEl.appendChild(variantNote);
+  }
 
   // Категорию считаем по тому же числу, которое видит пользователь: иначе
   // на границе шкалы получается «10 — средняя» из-за скрытых десятых.
@@ -538,8 +549,8 @@ function renderNutrition(total, recipe = null) {
   if (gi === null) {
     giNoteEl.textContent = "нет продуктов с известным ГИ";
   } else {
-    const coverage = Math.round(total.giCoverage * 100);
-    giNoteEl.textContent = coverage >= 95
+    const coverage = Math.floor(total.giCoverage * 100);
+    giNoteEl.textContent = total.giCoverage >= 1 - 1e-8
       ? giCat.label
       : `${giCat.label} · рассчитан по ${coverage}% углеводов`;
   }
@@ -548,10 +559,11 @@ function renderNutrition(total, recipe = null) {
   const glPerServing = rawGl === null ? null : Math.round(rawGl * 10) / 10;
   const glCat = glCategory(glPerServing);
   const glValueEl = el("glValue");
-  glValueEl.textContent = glPerServing === null ? "—" : fmt(glPerServing);
+  const knownGl = total.perServing?.glKnown;
+  glValueEl.textContent = glPerServing === null ? fmt(knownGl) : fmt(glPerServing);
   glValueEl.className = "glycemic-value level-" + glCat.level;
   el("glNote").textContent = glPerServing === null
-    ? (total.servings > 0 ? "нет данных по ГИ" : "укажите число порций")
+    ? (total.servings > 0 ? (Number.isFinite(knownGl) ? `учтена часть нагрузки (${Math.floor(total.giCoverage * 100)}% углеводов)` : "нет данных по ГИ") : "укажите число порций")
     : glCat.label;
 }
 

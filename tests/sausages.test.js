@@ -27,8 +27,8 @@ for (const recipe of sausages) {
   assert.ok(recipe.ingredients.every(ingredient => PRODUCTS.some(product => product.name === ingredient.product)), `${recipe.title}: ингредиенты есть в базе`);
   assert.ok(nutrition.raw.kcal > 900, `${recipe.title}: калорийность положительная и рассчитана по составу`);
 }
-assert.equal(calcRecipe(sausages.find(recipe => recipe.id.endsWith('zucchini-v1'))).total.raw.kcal, 1134);
-assert.equal(calcRecipe(sausages.find(recipe => recipe.id.endsWith('carrot-v1'))).total.raw.kcal, 1142);
+assert.equal(calcRecipe(sausages.find(recipe => recipe.id.endsWith('zucchini-v1'))).total.raw.kcal, 1127);
+assert.equal(calcRecipe(sausages.find(recipe => recipe.id.endsWith('carrot-v1'))).total.raw.kcal, 1151);
 assert.equal(calcRecipe(sausages.find(recipe => recipe.id.endsWith('basic-v1'))).total.raw.kcal, 1110);
 assert.ok(PRODUCTS.some(product => product.name === 'Индейка (бедро без кожи сырое)' && product.kcal === 108));
 assert.ok(PRODUCTS.some(product => product.name === 'Индейка (грудка без кожи сырая)' && product.kcal === 114));

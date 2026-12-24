@@ -26,13 +26,13 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="css/style.css?v=20261224223330">
-<link rel="stylesheet" href="css/recipePhoto.css?v=20261224223330">
-<link rel="stylesheet" href="css/cookJournal.css?v=20261224223330">
-<link rel="stylesheet" href="css/cookIngredients.css?v=20261224223330">
-<link rel="stylesheet" href="css/cookCompare.css?v=20261224223330">
-<link rel="stylesheet" href="css/recipeTrash.css?v=20261224223330">
-<link rel="stylesheet" href="css/recipeHome.css?v=20261224223330">
+<link rel="stylesheet" href="css/style.css?v=20261224225322">
+<link rel="stylesheet" href="css/recipePhoto.css?v=20261224225322">
+<link rel="stylesheet" href="css/cookJournal.css?v=20261224225322">
+<link rel="stylesheet" href="css/cookIngredients.css?v=20261224225322">
+<link rel="stylesheet" href="css/cookCompare.css?v=20261224225322">
+<link rel="stylesheet" href="css/recipeTrash.css?v=20261224225322">
+<link rel="stylesheet" href="css/recipeHome.css?v=20261224225322">
 </head>
 <body>
 
@@ -180,13 +180,13 @@
           <details class="formula-details">
             <summary>Как считается</summary>
             <ul class="formula-list">
-              <li><strong>Пищевая ценность продуктов</strong> — на 100 г съедобной части продукта в указанном виде (таблицы Скурихина, USDA). Количества в рецепте — чистый вес.</li>
+              <li><strong>Пищевая ценность продуктов</strong> — на 100 г съедобной части продукта в указанном виде. Источники и особенности продукта приведены в базе. Количества в рецепте — чистый вес. Углеводы — усвояемые, пищевые волокна учитываются отдельно. Для USDA это общие углеводы минус волокна (<a href="https://www.fao.org/4/y4705e/y4705e14.htm" target="_blank" rel="noopener noreferrer">FAO</a>).</li>
               <li><strong>Потери при тепловой обработке</strong> — по справочнику «Химический состав пищевых продуктов» (ред. И. М. Скурихин, 1987). Мясо и птица: варка и жарка — белки −10 %, жиры −25 %; тушение, запекание, на пару — −5 % / −5 %. Рыба при варке: тощая — −3 % / −9 %, жирная (жира больше 8 %) — −14 % / −12 %; другие способы — −5 % / −5 %. Растительные и прочие продукты — −5 % белков, жиров и углеводов.</li>
               <li><strong>Калорийность после обработки</strong> — табличная калорийность продукта минус энергия потерянных нутриентов по коэффициентам Атуотера: белки × 4 + жиры × 9 + углеводы × 4 ккал/г.</li>
               <li><strong>На 100 г готового блюда</strong> — всё блюдо ÷ выход × 100. Выход — вес готового блюда: взвешенный вами или оценка по нормам ужарки и уварки (мясо теряет до 40 %, рыба 15–22 %, крупы при варке без воды в рецепте набирают её примерно в 2,4 раза). Порция — всё блюдо ÷ число порций, от выхода не зависит.</li>
               <li><strong>Пищевые волокна</strong> — сумма волокон в съедобной части ингредиентов. На 100 г — сумма ÷ выход блюда × 100, на порцию — сумма ÷ число порций. Это оценка без отдельной поправки на потери волокон при приготовлении. Если есть опубликованные данные исходного блюда, они сохранены в примечании. Справочные значения и ссылки на конкретные продукты доступны в базе продуктов. Методика расчёта состава: <a href="https://www.fao.org/4/y4705e/y4705e23.htm" target="_blank" rel="noopener noreferrer">FAO/INFOODS</a>.</li>
               <li><strong>ГИ блюда</strong> — средневзвешенное по вкладу углеводов: Σ(ГИ ингредиента × его углеводы) ÷ Σ(углеводы). Учитываются только продукты с известным ГИ.</li>
-              <li><strong>Гликемическая нагрузка</strong> — ГН = ГИ × углеводы (г) ÷ 100. Считается на одну порцию.</li>
+              <li><strong>Гликемическая нагрузка</strong> — ГН = сумма (ГИ ингредиента × его усвояемые углеводы, г ÷ 100) на порцию. Если часть углеводов не имеет известного ГИ, показывается только учтённая нагрузка.</li>
               <li>Шкала ГИ: низкий ≤ 55, средний 56–69, высокий ≥ 70. Шкала ГН на порцию: низкая ≤ 10, средняя 11–19, высокая ≥ 20.</li>
               <li>Ложки — без горки: ст.л. = 15 мл, ч.л. = 5 мл; вес зависит от продукта (масло 14 г, сахар 12 г, мука 10 г, соль 18 г в ст.л.).</li>
               <li>Значения ориентировочные: реальный отклик зависит от сорта, обработки и сочетания продуктов — жиры и белки в блюде замедляют усвоение углеводов.</li>
@@ -310,7 +310,7 @@
       создаёт вашу копию с тем же названием — она перекроет встроенную во всех рецептах.
       Свои продукты выгружаются вместе с книгой в «Экспорте».
     </p>
-    <p class="hint">Пищевые волокна — по <a href="https://fdc.nal.usda.gov/download-datasets/" target="_blank" rel="noopener noreferrer">USDA FoodData Central</a>, другим официальным таблицам состава и опубликованным данным производителей. Число со ссылкой ведёт к источнику. «—» означает отсутствие подтверждённых данных.</p>
+    <p class="hint">Углеводы — усвояемые, волокна указаны отдельно. Ссылки у ккал, волокон и ГИ ведут к источникам. Подробности и ограничения — в карточке продукта. «—» означает, что подтверждённых данных нет или показатель неприменим.</p>
 
     <div class="filters-row">
       <input type="search" id="productSearch" class="search-input" aria-label="Поиск продукта" aria-controls="productsTableBody" enterkeyhint="search" placeholder="Поиск продукта">
@@ -689,9 +689,11 @@
         <input type="text" id="productCategory" list="productCategoriesList" required>
       </label>
 
-      <label>Отходы при очистке, %
+      <label>Отходы при очистке или сливе, %
         <input type="number" id="productWaste" step="any" min="0" max="95" inputmode="decimal" placeholder="0 — продукт идёт в блюдо целиком">
       </label>
+
+      <p class="hint hidden" id="productWasteNote"></p>
 
       <fieldset class="form-block">
         <legend>Пищевая ценность на 100 г</legend>
@@ -702,7 +704,7 @@
           <label>Жиры, г
             <input type="number" id="productFat" step="any" min="0" required>
           </label>
-          <label>Углеводы, г
+          <label>Усвояемые углеводы, г
             <input type="number" id="productCarbs" step="any" min="0" required>
           </label>
           <label>Ккал
@@ -713,6 +715,10 @@
           </label>
         </div>
         <p class="hint" id="atwaterHint"></p>
+        <label class="fiber-source-label">Источник КБЖУ
+          <textarea id="productNutritionSource" rows="2" maxlength="2048" placeholder="Ссылка, название таблицы или данные с упаковки"></textarea>
+        </label>
+        <p class="hint hidden" id="productNutritionNote"></p>
         <p class="hint" id="productFiberHint">Оставьте поле пустым, если нет данных. Введите 0, если источник подтверждает отсутствие волокон.</p>
         <label class="fiber-source-label">Источник пищевых волокон
           <textarea id="productFiberSource" rows="2" maxlength="2048" placeholder="Ссылка, название таблицы или данные с упаковки"></textarea>
@@ -725,10 +731,14 @@
         <div class="media-input">
           <input type="number" id="productGi" aria-label="Гликемический индекс" step="1" min="0" max="150" placeholder="0–150">
           <label class="checkbox-label">
-            <input type="checkbox" id="productNoGi"> ГИ не определяется
+            <input type="checkbox" id="productNoGi"> ГИ не указан
           </label>
         </div>
-        <p class="hint">Отметьте галочку для продуктов без значимого количества углеводов — масла, мяса, специй. Тогда продукт не будет влиять на ГИ блюда.</p>
+        <p class="hint">Отметьте галочку, если ГИ неизвестен либо неприменим. При неизвестном ГИ углеводы продукта не войдут в расчёт гликемической нагрузки.</p>
+        <label class="fiber-source-label">Источник ГИ
+          <textarea id="productGiSource" rows="2" maxlength="2048" placeholder="Ссылка на исследование или таблицу"></textarea>
+        </label>
+        <p class="hint hidden" id="productGiNote"></p>
       </fieldset>
 
       <fieldset class="form-block">
@@ -745,6 +755,7 @@
         </table>
         <button type="button" id="addUnitBtn" class="btn btn-secondary btn-small">+ Единица</button>
         <p class="hint">Например, «шт» = 50 для яйца или «стакан» = 250 для молока. Граммы, ст.л., ч.л., щепотка и «по вкусу» доступны всегда.</p>
+        <p class="hint hidden" id="productUnitNote"></p>
       </fieldset>
 
       <div class="modal-actions">
@@ -872,41 +883,41 @@
 <datalist id="productCategoriesList"></datalist>
 <datalist id="recipeCategoriesList"></datalist>
 
-<script src="js/products.js?v=20261224223330"></script>
-<script src="js/store.js?v=20261224223330"></script>
-<script src="js/themes.js?v=20261224223330"></script>
-<script src="js/profiles.js?v=20261224223330"></script>
-<script src="js/merge.js?v=20261224223330"></script>
-<script src="js/sync.js?v=20261224223330"></script>
-<script src="js/nutrition.js?v=20261224223330"></script>
-<script src="js/recipes.js?v=20261224223330"></script>
-<script src="js/recipeTrash.js?v=20261224223330"></script>
-<script src="js/app.js?v=20261224223330"></script>
-<script src="js/stepsMeta.js?v=20261224223330"></script>
-<script src="js/recipeParts.js?v=20261224223330"></script>
-<script src="js/recipeDraft.js?v=20261224223330"></script>
-<script src="js/recipePhotoReader.js?v=20261224223330"></script>
-<script src="js/recipeLink.js?v=20261224223330"></script>
-<script src="js/recipePhotoApply.js?v=20261224223330"></script>
-<script src="js/recipeEntry.js?v=20261224223330"></script>
-<script src="js/recipeReviewDraft.js?v=20261224223330"></script>
-<script src="js/recipePhoto.js?v=20261224223330"></script>
-<script src="js/recipesUi.js?v=20261224223330"></script>
-<script src="js/yieldUi.js?v=20261224223330"></script>
-<script src="js/productsUi.js?v=20261224223330"></script>
-<script src="js/tinctureCalc.js?v=20261224223330"></script>
-<script src="js/tinctureUi.js?v=20261224223330"></script>
-<script src="js/canningData.js?v=20261224223330"></script>
-<script src="js/canningCalc.js?v=20261224223330"></script>
-<script src="js/canningUi.js?v=20261224223330"></script>
-<script src="js/timers.js?v=20261224223330"></script>
-<script src="js/voice.js?v=20261224223330"></script>
-<script src="js/cookMode.js?v=20261224223330"></script>
-<script src="js/cookJournal.js?v=20261224223330"></script>
-<script src="js/cookPhotos.js?v=20261224223330"></script>
-<script src="js/cookIngredients.js?v=20261224223330"></script>
-<script src="js/mobile.js?v=20261224223330"></script>
-<script src="js/menuUi.js?v=20261224223330"></script>
-<script src="js/recipeHome.js?v=20261224223330"></script>
+<script src="js/products.js?v=20261224225322"></script>
+<script src="js/store.js?v=20261224225322"></script>
+<script src="js/themes.js?v=20261224225322"></script>
+<script src="js/profiles.js?v=20261224225322"></script>
+<script src="js/merge.js?v=20261224225322"></script>
+<script src="js/sync.js?v=20261224225322"></script>
+<script src="js/nutrition.js?v=20261224225322"></script>
+<script src="js/recipes.js?v=20261224225322"></script>
+<script src="js/recipeTrash.js?v=20261224225322"></script>
+<script src="js/app.js?v=20261224225322"></script>
+<script src="js/stepsMeta.js?v=20261224225322"></script>
+<script src="js/recipeParts.js?v=20261224225322"></script>
+<script src="js/recipeDraft.js?v=20261224225322"></script>
+<script src="js/recipePhotoReader.js?v=20261224225322"></script>
+<script src="js/recipeLink.js?v=20261224225322"></script>
+<script src="js/recipePhotoApply.js?v=20261224225322"></script>
+<script src="js/recipeEntry.js?v=20261224225322"></script>
+<script src="js/recipeReviewDraft.js?v=20261224225322"></script>
+<script src="js/recipePhoto.js?v=20261224225322"></script>
+<script src="js/recipesUi.js?v=20261224225322"></script>
+<script src="js/yieldUi.js?v=20261224225322"></script>
+<script src="js/productsUi.js?v=20261224225322"></script>
+<script src="js/tinctureCalc.js?v=20261224225322"></script>
+<script src="js/tinctureUi.js?v=20261224225322"></script>
+<script src="js/canningData.js?v=20261224225322"></script>
+<script src="js/canningCalc.js?v=20261224225322"></script>
+<script src="js/canningUi.js?v=20261224225322"></script>
+<script src="js/timers.js?v=20261224225322"></script>
+<script src="js/voice.js?v=20261224225322"></script>
+<script src="js/cookMode.js?v=20261224225322"></script>
+<script src="js/cookJournal.js?v=20261224225322"></script>
+<script src="js/cookPhotos.js?v=20261224225322"></script>
+<script src="js/cookIngredients.js?v=20261224225322"></script>
+<script src="js/mobile.js?v=20261224225322"></script>
+<script src="js/menuUi.js?v=20261224225322"></script>
+<script src="js/recipeHome.js?v=20261224225322"></script>
 </body>
 </html>

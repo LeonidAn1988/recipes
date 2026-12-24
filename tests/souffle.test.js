@@ -45,7 +45,7 @@ assert.ok(recipe.steps.some(item => /Практический ориентир.*
 const total = calcRecipe(recipe).total;
 assert.equal(total.complete, true);
 assert.equal(total.yieldMeasured, false, 'готовый выход ещё не взвешен');
-assert.ok(Math.abs(total.raw.kcal - (250 * 1.14 + 250 * 1.08 + 200 * 1.57 + 140 * 0.41 + 5 * 0.92 * 8.99)) < 1e-8);
+assert.ok(Math.abs(total.raw.kcal - (250 * 1.14 + 250 * 1.08 + 200 * 1.43 + 140 * 0.40 + 5 * 0.92 * 8.84)) < 1e-8);
 assert.ok(total.yieldGrams < total.raw.grams, 'для запекания используется оценочный выход');
 
 // Обновление существующей семейной книги: добавление один раз, без замены записей.
@@ -89,7 +89,7 @@ assert.match(vegetableHeat.text, /без термометра подтверди
 const vegetableTotal = calcRecipe(vegetable).total;
 assert.equal(vegetableTotal.complete, true);
 assert.equal(vegetableTotal.yieldMeasured, false);
-const expectedRawKcal = 250 * 1.14 + 250 * 1.08 + 200 * 1.57 + 70 * 0.41 + 100 * 0.32 + 150 * 0.24 + 5 * 0.92 * 8.99;
+const expectedRawKcal = 250 * 1.14 + 250 * 1.08 + 200 * 1.43 + 70 * 0.40 + 100 * 0.41 + 150 * 0.17 + 5 * 0.92 * 8.84;
 assert.ok(Math.abs(vegetableTotal.raw.kcal - expectedRawKcal) < 1e-8);
 storage.clear();
 const familySouffle = JSON.parse(JSON.stringify(recipe));

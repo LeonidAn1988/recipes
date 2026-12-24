@@ -3230,3 +3230,19 @@ for (const recipe of CHILD_MENU_RECIPES) {
   STARTER_METHODS[recipe.id] = recipe.method;
 }
 DEFAULT_RECIPES.push(...CHILD_MENU_RECIPES);
+
+// Уточнение формы продуктов по исходным рецептам: сок вместо целого плода,
+// мука и рыба холодного копчения вместо сырой крупы и рыбы.
+// Снимок прежней карточки нужен, чтобы обновить только неизменённые рецепты.
+for (const [id, replacements] of Object.entries({
+  "seed-7": { "Лимон": { product: "Лимонный сок", amount: 24, unit: "г" } },
+  "seed-9": { "Лимон": { product: "Лимонный сок", amount: 24, unit: "г" } },
+  "seed-13": { "Лимон": { product: "Лимонный сок", amount: 24, unit: "г" } },
+  "seed-18": { "Лимон": { product: "Лимонный сок", amount: 24, unit: "г" } },
+  "seed-25": { "Лосось": { product: "Лосось копчёный" }, "Гречка (сырая)": { product: "Мука гречневая" } },
+  "seed-31": { "Лайм": { product: "Сок лайма", amount: 44, unit: "г" } }
+})) {
+  const recipe = DEFAULT_RECIPES.find(r => r.id === id);
+  STARTER_RECIPE_PREVIOUS[id] = { ingredients: recipe.ingredients, steps: recipe.steps, servings: recipe.servings };
+  recipe.ingredients = recipe.ingredients.map(ingredient => ({ ...ingredient, ...replacements[ingredient.product] }));
+}

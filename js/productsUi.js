@@ -39,7 +39,7 @@ function initProductsUi() {
     if (e.target.checked) gi.value = "";
   });
 
-  ["productProtein", "productFat", "productCarbs", "productKcal"].forEach(id => {
+  ["productProtein", "productFat", "productCarbs", "productKcal", "productFiber"].forEach(id => {
     el(id).addEventListener("input", syncAtwaterHint);
   });
 
@@ -88,10 +88,9 @@ function getFilteredProducts() {
     .sort((a, b) => (a.category || "").localeCompare(b.category || "", "ru") || a.name.localeCompare(b.name, "ru"));
 }
 
-function productFiberValue(product) {
-  const text = fiberText(product.fiber);
-  const source = typeof product.fiberSource === "string" ? product.fiberSource.split("\n")[0] : "";
-  if (!Number.isFinite(product.fiber) || !source) return { text, cls: "num" };
+function productSourceValue(product, field, text, label) {
+  const source = typeof product[field + "Source"] === "string" ? product[field + "Source"].split("\n")[0] : "";
+  if (!source || text === "—") return { text, cls: "num" };
   let url;
   try { url = new URL(source); } catch { return { text, cls: "num" }; }
   if (url.protocol !== "https:" && url.protocol !== "http:") return { text, cls: "num" };
@@ -100,8 +99,8 @@ function productFiberValue(product) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.textContent = text;
-  link.setAttribute("aria-label", `Пищевые волокна, ${product.name}: ${text} г на 100 г. Источник`);
-  if (product.fiberNote) link.title = product.fiberNote;
+  link.setAttribute("aria-label", `${label}, ${product.name}: ${text}. Источник`);
+  if (product[field + "Note"]) link.title = product[field + "Note"];
   return { node: link, cls: "num" };
 }
 
@@ -118,6 +117,12 @@ function renderProductsView() {
   list.forEach(product => {
     const nameCell = document.createElement("span");
     highlightMatch(nameCell, product.name, query, productMatchIndex(product.name, query));
+    if (product.nutritionVariant) {
+      const variant = document.createElement("small");
+      variant.className = "muted";
+      variant.textContent = ` (${product.nutritionVariant})`;
+      nameCell.appendChild(variant);
+    }
     if (product.custom) {
       const tag = document.createElement("span");
       tag.className = "tag";
@@ -139,12 +144,12 @@ function renderProductsView() {
     tbody.appendChild(buildRow([
       { node: nameCell },
       { text: product.category, cls: "muted" },
-      { text: Math.round(product.kcal), cls: "num" },
+      productSourceValue(product, "nutrition", fmt(product.kcal), "Калории на 100 г"),
       { text: fmt(product.protein), cls: "num" },
       { text: fmt(product.fat), cls: "num" },
       { text: fmt(product.carbs), cls: "num" },
-      productFiberValue(product),
-      { text: product.gi ?? "—", cls: "num" },
+      productSourceValue(product, "fiber", fiberText(product.fiber), "Пищевые волокна, г на 100 г"),
+      productSourceValue(product, "gi", product.gi ?? "—", "Гликемический индекс"),
       { text: ownUnits || "—", cls: "muted wrap" },
       { node: editBtn, cls: "actions" }
     ]));
@@ -177,6 +182,8 @@ function openProductModal(product) {
     el("productCarbs").value = product.carbs;
     el("productFiber").value = product.fiber ?? "";
     el("productFiberSource").value = product.fiberSource || "";
+    el("productNutritionSource").value = product.nutritionSource || "";
+    el("productGiSource").value = product.giSource || "";
     el("productKcal").value = product.kcal;
     el("productWaste").value = product.waste || "";
     el("productGi").value = product.gi ?? "";
@@ -186,8 +193,27 @@ function openProductModal(product) {
     el("productCategory").value = PRODUCT_CATEGORIES[0];
     el("productNoGi").checked = false;
   }
-  el("productFiberNote").textContent = product?.fiberNote || "";
-  el("productFiberNote").classList.toggle("hidden", !product?.fiberNote);
+  for (const field of ["Nutrition", "Fiber", "Gi", "Unit", "Waste"]) {
+    const key = field.toLowerCase();
+    const note = el(`product${field}Note`);
+    const text = product?.[key + "Note"];
+    note.replaceChildren(document.createTextNode(text || ""));
+    if (product?.[key + "Source"]) {
+      const sources = product[key + "Source"].split("\n");
+      for (const [index, source] of sources.entries()) {
+        let url;
+        try { url = new URL(source); } catch { continue; }
+        if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+        const link = document.createElement("a");
+        link.href = url.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = sources.length > 1 ? `Источник ${index + 1}` : "Источник";
+        note.append(" ", link);
+      }
+    }
+    note.classList.toggle("hidden", !note.textContent);
+  }
 
   el("productGi").disabled = el("productNoGi").checked;
   syncAtwaterHint();
@@ -244,18 +270,19 @@ function syncAtwaterHint() {
   const f = Number(el("productFat").value) || 0;
   const c = Number(el("productCarbs").value) || 0;
   const kcal = Number(el("productKcal").value) || 0;
-  const atwater = p * 4 + f * 9 + c * 4;
+  const fiber = Number(el("productFiber").value) || 0;
+  const atwater = p * 4 + f * 9 + c * 4 + fiber * 2;
 
   const hint = el("atwaterHint");
   if (atwater === 0) {
-    hint.textContent = "По Атуотеру ккал считаются как Б×4 + Ж×9 + У×4.";
+    hint.textContent = "Оценка энергии: Б×4 + Ж×9 + У×4 + волокна×2.";
     hint.classList.remove("hint-warn");
     return;
   }
 
   const diff = kcal > 0 ? Math.abs(kcal - atwater) / atwater : 0;
-  hint.textContent = `По Атуотеру: ${Math.round(atwater)} ккал.` +
-    (kcal > 0 && diff > 0.15 ? " Заметно расходится с введённым значением — проверьте БЖУ." : "");
+  hint.textContent = `Расчётная энергия: ${Math.round(atwater)} ккал.` +
+    (kcal > 0 && diff > 0.15 ? " Табличное значение может отличаться из-за метода расчёта или состава продукта." : "");
   hint.classList.toggle("hint-warn", kcal > 0 && diff > 0.15);
 }
 
@@ -349,13 +376,24 @@ function handleProductSubmit(e) {
     units
   };
   const previous = originalName ? findProduct(originalName) : existing;
-  const fiberSource = el("productFiberSource").value.trim();
-  if (fiberSource) product.fiberSource = fiberSource;
-  if (product.fiber === previous?.fiber && fiberSource === previous?.fiberSource && previous?.fiberNote) {
-    product.fiberNote = previous.fiberNote;
+  for (const [field, values] of [["Nutrition", ["kcal", "protein", "fat", "carbs"]], ["Fiber", ["fiber"]], ["Gi", ["gi"]]]) {
+    const key = field.toLowerCase();
+    const source = el(`product${field}Source`).value.trim();
+    const unchanged = values.every(value => product[value] === previous?.[value]);
+    const sameSource = source === (previous?.[key + "Source"] || "");
+    if (source && (unchanged || !sameSource || (previous?.custom && !previous?.[key + "Note"]))) product[key + "Source"] = source;
+    if (unchanged && sameSource && previous?.[key + "Note"]) {
+      product[key + "Note"] = previous[key + "Note"];
+    }
   }
   const waste = clampWaste(el("productWaste").value);
   if (waste > 0) product.waste = waste;
+  for (const [field, unchanged] of [["unit", JSON.stringify(units) === JSON.stringify(previous?.units || {})], ["waste", waste === (previous?.waste || 0)]]) {
+    if (!unchanged) continue;
+    for (const suffix of ["Source", "Note"]) {
+      if (previous?.[field + suffix]) product[field + suffix] = previous[field + suffix];
+    }
+  }
   if (!confirmUnitRemoval(previous, product)) return;
 
   // Переименование и обновление ссылок сохраняются вместе. При отмене

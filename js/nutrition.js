@@ -12,7 +12,7 @@
 //    аппроксимация; фактический гликемический отклик может отличаться, так как
 //    жиры, белки и клетчатка в составе блюда замедляют усвоение углеводов.
 
-const KCAL_PER_G = { protein: 4, fat: 9, carbs: 4 };
+const KCAL_PER_G = { protein: 4, fat: 9, carbs: 4, fiber: 2 };
 
 // --- Способ приготовления ---
 //
@@ -265,7 +265,7 @@ function calcIngredient(ingredient) {
     fat: product.fat * k,
     carbs: product.carbs * k,
     fiber: Number.isFinite(fiber) ? fiber : null,
-    gi: product.gi,
+    gi: Number.isFinite(product.gi) && product.gi >= 0 && product.gi <= 150 ? product.gi : null,
     known: true,
     group: productGroup(product),
     liquid: isLiquid(product, productGroup(product))
@@ -314,6 +314,7 @@ function calcRecipe(recipe) {
     raw.carbs += r.carbs;
 
     const product = r.known ? findProduct(recipe.ingredients[i].product) : null;
+    if (!product?.custom && Number.isFinite(product?.giByMethod?.[method])) r.gi = product.giByMethod[method];
     const [lp, lf, lc] = product ? nutrientLoss(method, product, r.group) : [0, 0, 0];
     const lost = { protein: r.protein * lp, fat: r.fat * lf, carbs: r.carbs * lc };
     r.cooked = {
@@ -364,7 +365,8 @@ function calcRecipe(recipe) {
   // Калорийность по Атуотеру — как перекрёстная проверка табличных значений.
   total.kcalAtwater = total.protein * KCAL_PER_G.protein
     + total.fat * KCAL_PER_G.fat
-    + total.carbs * KCAL_PER_G.carbs;
+    + total.carbs * KCAL_PER_G.carbs
+    + (total.fiberKnown ?? 0) * KCAL_PER_G.fiber;
 
   // Средневзвешенный ГИ по вкладу углеводов (после обработки).
   let carbsWithGi = 0;
@@ -380,9 +382,10 @@ function calcRecipe(recipe) {
   total.gi = carbsWithGi > 0 ? giWeightedSum / carbsWithGi : null;
   // Доля углеводов, для которых ГИ известен — показатель достоверности оценки.
   total.giCoverage = total.carbs > 0 ? carbsWithGi / total.carbs : 0;
-  // ГН считаем на все доступные углеводы блюда: для продуктов без известного
-  // ГИ принимаем средневзвешенный ГИ остальных (доля покрытия — в giCoverage).
-  total.gl = total.gi !== null ? (total.gi * total.carbs) / 100 : null;
+  // Для углеводов без измеренного ГИ нагрузка неизвестна. Храним отдельно
+  // сумму по известным продуктам и полный итог при полном покрытии.
+  total.glKnown = carbsWithGi > 0 || total.carbs === 0 ? giWeightedSum / 100 : null;
+  total.gl = total.carbs - carbsWithGi < 1e-8 ? total.glKnown : null;
 
   const measured = Number(recipe.yieldGrams) > 0 ? Number(recipe.yieldGrams) : 0;
   total.estimatedYield = estimatedYield;
@@ -412,7 +415,8 @@ function calcRecipe(recipe) {
       carbs: total.carbs / servings,
       fiber: total.fiber === null ? null : total.fiber / servings,
       fiberKnown: total.fiberKnown === null ? null : total.fiberKnown / servings,
-      gl: total.gl !== null ? total.gl / servings : null
+      gl: total.gl !== null ? total.gl / servings : null,
+      glKnown: total.glKnown !== null ? total.glKnown / servings : null
     };
   }
 

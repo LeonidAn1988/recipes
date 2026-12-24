@@ -550,8 +550,9 @@ function isValidProduct(p) {
   return bookObject(p) && bookString(p.name) &&
     (p.category == null || typeof p.category === "string") &&
     (p.fiber == null || (Number.isFinite(p.fiber) && p.fiber >= 0 && p.fiber <= 100)) &&
-    (p.fiberSource == null || typeof p.fiberSource === "string") &&
-    (p.fiberNote == null || typeof p.fiberNote === "string") &&
+    (p.gi == null || (Number.isFinite(p.gi) && p.gi >= 0 && p.gi <= 150)) &&
+    ["nutrition", "fiber", "gi", "unit", "waste"].every(field =>
+      ["Source", "Note"].every(suffix => p[field + suffix] == null || typeof p[field + suffix] === "string")) &&
     ["kcal", "protein", "fat", "carbs"].every(k => Number.isFinite(p[k]));
 }
 

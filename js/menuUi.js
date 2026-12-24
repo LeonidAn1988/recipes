@@ -157,7 +157,7 @@ function updateMenuBadge() {
 // Собирает расчёт по всему меню: строки блюд, итоги дня и список покупок.
 function calcMenu(planned = menuItems) {
   const items = [];
-  const day = { kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, fiberKnown: 0, fiberComplete: true, gl: 0, complete: true };
+  const day = { kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, fiberKnown: 0, fiberComplete: true, gl: 0, glKnown: 0, complete: true };
   let carbsWithGi = 0;
   let giWeightedSum = 0;
   const shopping = new Map();
@@ -181,6 +181,7 @@ function calcMenu(planned = menuItems) {
       fiber: Number.isFinite(fiber) ? fiber : null,
       fiberKnown: Number.isFinite(fiberKnown) ? fiberKnown : null,
       gl: total.gl === null ? null : total.gl * factor,
+      glKnown: total.glKnown === null ? null : total.glKnown * factor,
       gi: total.gi
     };
     if (!total.complete) day.complete = false;
@@ -194,6 +195,7 @@ function calcMenu(planned = menuItems) {
     if (scaled.fiberKnown !== null) day.fiberKnown += scaled.fiberKnown;
     if (scaled.gl === null && scaled.carbs > 0) day.gl = null;
     if (day.gl !== null && scaled.gl !== null) day.gl += scaled.gl;
+    if (scaled.glKnown !== null) day.glKnown += scaled.glKnown;
 
     const recipeCarbsWithGi = total.carbs * total.giCoverage * factor;
     if (total.gi !== null && recipeCarbsWithGi > 0) {
@@ -231,7 +233,8 @@ function calcMenu(planned = menuItems) {
   });
 
   day.gi = carbsWithGi > 0 ? giWeightedSum / carbsWithGi : null;
-  if (day.gi === null) day.gl = null;
+  day.giCoverage = day.carbs > 0 ? carbsWithGi / day.carbs : 0;
+  if (day.carbs > 0 && carbsWithGi === 0) day.glKnown = null;
   day.fiberComplete = Number.isFinite(day.fiber);
   if (!day.fiberComplete) day.fiber = null;
   if (!Number.isFinite(day.fiberKnown)) day.fiberKnown = null;
@@ -372,7 +375,8 @@ function menuNutrients(values) {
     .map(text => ({ text: values.complete ? text : "—", cls: "num" }));
   const fiber = !Number.isFinite(values.fiber) && values.fiberKnown > 0
     ? `Учтено ${fiberText(values.fiberKnown)}` : fiberText(values.fiber);
-  cells.push({ text: fiber, cls: "num" }, { text: values.complete ? fmt(values.gl) : "—", cls: "num" });
+  const gl = values.gl === null && Number.isFinite(values.glKnown) ? `Учтено ${fmt(values.glKnown)}` : fmt(values.gl);
+  cells.push({ text: fiber, cls: "num" }, { text: values.complete ? gl : "—", cls: "num" });
   return cells;
 }
 
@@ -409,7 +413,8 @@ function renderMenuSummary(day) {
     <div class="glycemic-note"></div>
   `;
   giCard.querySelector(".glycemic-value").textContent = dayGi === null ? "—" : dayGi;
-  giCard.querySelector(".glycemic-note").textContent = giCat.label;
+  giCard.querySelector(".glycemic-note").textContent = dayGi !== null && day.giCoverage < 1 - 1e-8
+    ? `${giCat.label} · учтено ${Math.floor(day.giCoverage * 100)}% углеводов` : giCat.label;
   wrap.appendChild(giCard);
 
   const glCard = document.createElement("div");
@@ -419,8 +424,9 @@ function renderMenuSummary(day) {
     <div class="glycemic-value"></div>
     <div class="glycemic-note"></div>
   `;
-  glCard.querySelector(".glycemic-value").textContent = fmt(day.gl);
-  glCard.querySelector(".glycemic-note").textContent = day.gl === null ? "недостаточно данных по ГИ" : "сумма по блюдам меню";
+  glCard.querySelector(".glycemic-value").textContent = fmt(day.gl ?? day.glKnown);
+  glCard.querySelector(".glycemic-note").textContent = day.gl !== null ? "сумма по блюдам меню"
+    : Number.isFinite(day.glKnown) ? `учтена часть нагрузки (${Math.floor(day.giCoverage * 100)}% углеводов)` : "недостаточно данных по ГИ";
   wrap.appendChild(glCard);
 
   if (!day.fiberComplete) {
