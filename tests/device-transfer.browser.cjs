@@ -29,9 +29,10 @@ const browserName = process.env.RECIPES_BROWSER || 'chromium';
     await old.evaluate(async () => {
       const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
       const own = { id: 'my-recipe', title: 'Семейный рецепт', category: 'Обед', ingredients: [], steps: [] };
-      save('recipes.data', [own]);
+      const modifiedStarter = { ...structuredClone(DEFAULT_RECIPES[1]), title: 'Семейная версия встроенного рецепта' };
+      save('recipes.data', [own, modifiedStarter]);
       // Старый список содержит удалённую ранее стартовую карточку. Новый адрес не должен её вернуть.
-      save('recipes.seeded', [DEFAULT_RECIPES[0].id]);
+      save('recipes.seeded', [DEFAULT_RECIPES[0].id, modifiedStarter.id]);
       save('recipes.tombstones', { [DEFAULT_RECIPES[0].id]: '2026-01-03T00:00:00.000Z', 'product:Сахар пудра': '2026-01-03T00:00:00.000Z' });
       save('recipes.products', [{ name: 'Личный продукт', kcal: 10, protein: 1, fat: 1, carbs: 1 }]);
       save('recipes.menu', [{ recipeId: own.id, servings: 1 }]);
@@ -76,8 +77,14 @@ const browserName = process.env.RECIPES_BROWSER || 'chromium';
     assert.equal(await old.evaluate(() => deviceTransfer.snapshot().then(s => s.storage['recipes.data'])), file.storage['recipes.data']);
     const target = await context.newPage();
     target.on('pageerror', e => errors.push(e.message));
-    await target.goto(newUrl);
-    await target.evaluate(() => localStorage.setItem('recipes.seeded', JSON.stringify(DEFAULT_RECIPES.map(r => r.id))));
+    // Установленная PWA сначала запускает саму книгу и открывает перенос из настроек.
+    await target.goto(new URL('./', newUrl).href);
+    await target.locator('#settingsBtn').click();
+    await target.getByRole('link', { name: 'Перенос на другой адрес' }).click();
+    await target.waitForURL(newUrl);
+    const firstLaunch = await target.evaluate(() => deviceTransfer.snapshot());
+    assert.deepEqual(Object.keys(firstLaunch.storage), ['recipes.seeded']);
+    assert.deepEqual(Object.keys(firstLaunch.session), ['recipes.view']);
     // Используем настоящий путь пользователя: скачать файл, открыть новый адрес, выбрать и восстановить.
     const [download] = await Promise.all([old.waitForEvent('download'), old.locator('#transferExport').click()]);
     const savedFile = await download.path();
@@ -90,12 +97,13 @@ const browserName = process.env.RECIPES_BROWSER || 'chromium';
     await target.locator('#transferImportStatus').filter({ hasText: 'Данные восстановлены' }).waitFor();
     const first = await target.evaluate(() => deviceTransfer.snapshot());
     assert.deepEqual(first.storage, file.storage);
-    assert.deepEqual(first.session, file.session);
+    for (const [key, value] of Object.entries(file.session)) assert.equal(first.session[key], value);
     assert.deepEqual(first.photos, file.photos);
     assert.equal(await target.evaluate(() => localStorage.getItem('recipes.sync.token')), null);
     assert.equal(await target.evaluate(() => localStorage.getItem('recipes.sync.dirty')), '1');
     const recovered = await target.evaluate(() => loadRecipes().map(r => r.id));
     assert.ok(recovered.includes('my-recipe'));
+    assert.equal(await target.evaluate(() => loadRecipes().find(r => r.id === DEFAULT_RECIPES[1].id).title), 'Семейная версия встроенного рецепта');
     assert.equal(recovered.length, 79);
     const repeated = await target.evaluate(async file => {
       const prepared = deviceTransfer.plan(file, await deviceTransfer.snapshot());
