@@ -1,0 +1,162 @@
+/* Weekly menu follows the recipe book's own themes and focus colors. */
+#weeklyPlannerRoot {
+  width: 100%;
+  min-width: 0;
+  color: var(--text);
+  font-size: 1rem;
+  line-height: 1.5;
+  padding: clamp(12px, 2vw, 24px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+#weeklyPlannerRoot[hidden] { display: none !important; }
+#weeklyPlannerRoot h2, #weeklyPlannerRoot h3, #weeklyPlannerRoot h4 { line-height: 1.25; color: var(--text); }
+#weeklyPlannerRoot h2 { font-size: clamp(1.3rem, 3vw, 1.75rem); margin: 0; font-family: var(--font-display); }
+#weeklyPlannerRoot h3 { font-size: 1.2rem; margin: 0 0 .65rem; }
+#weeklyPlannerRoot h4 { font-size: 1.02rem; margin: 0 0 .4rem; }
+#weeklyPlannerRoot p { margin: .4rem 0 .75rem; }
+#weeklyPlannerRoot button, #weeklyPlannerRoot input, #weeklyPlannerRoot select, #weeklyPlannerRoot textarea { font: inherit; }
+#weeklyPlannerRoot .wp-button { min-height: 44px; padding: 10px 14px; font-size: 1rem; text-align: center; }
+#weeklyPlannerRoot .wp-button.wp-small { min-height: 44px; font-size: .9rem; padding: 10px 12px; margin: 0; }
+#weeklyPlannerRoot button:disabled { opacity: .48; cursor: default; }
+#weeklyPlannerRoot button[aria-pressed='true'] { border-color: var(--accent-ink); color: var(--accent-ink); font-weight: 650; }
+#weeklyPlannerRoot input:not([type='checkbox']):not([type='hidden']), #weeklyPlannerRoot select, #weeklyPlannerRoot textarea {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+#weeklyPlannerRoot textarea { min-height: 76px; }
+#weeklyPlannerRoot input[type='checkbox'] { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; }
+#weeklyPlannerRoot fieldset { margin: 0; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
+#weeklyPlannerRoot legend { padding: 0 8px; font-weight: 650; }
+#weeklyPlannerRoot ::selection { background: var(--accent); color: #fff; }
+#weeklyPlannerRoot .wp-header, #weeklyPlannerRoot .wp-shopping-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+#weeklyPlannerRoot .wp-header p { color: var(--text-muted); max-width: 60ch; }
+#weeklyPlannerRoot .wp-actions, #weeklyPlannerRoot .wp-entry-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#weeklyPlannerRoot .wp-header .wp-actions { align-items: stretch; }
+#weeklyPlannerRoot .wp-section { padding-block: 18px; border-top: 1px solid var(--border); min-width: 0; }
+#weeklyPlannerRoot .wp-section:first-child { border-top: 0; }
+#weeklyPlannerRoot .wp-question { max-width: 900px; margin-inline: auto; }
+#weeklyPlannerRoot .wp-question > h3 { font-size: 1.35rem; margin: 0 0 12px; }
+#weeklyPlannerRoot .wp-note, #weeklyPlannerRoot .wp-muted { font-size: .92rem; color: var(--text-muted); }
+#weeklyPlannerRoot .wp-message { padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-alt); margin: 0 0 16px; }
+#weeklyPlannerRoot .wp-error { border-color: var(--danger); color: var(--danger); }
+#weeklyPlannerRoot .wp-warning { border-color: var(--input-border); }
+#weeklyPlannerRoot .wp-field { display: grid; align-content: start; gap: 6px; min-width: 0; margin: 8px 0; }
+#weeklyPlannerRoot .wp-field > span { font-weight: 600; }
+#weeklyPlannerRoot .wp-grid-2, #weeklyPlannerRoot .wp-inventory { display: grid; gap: 10px 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#weeklyPlannerRoot .wp-choice { display: inline-flex; gap: 9px; align-items: center; min-height: 44px; padding: 8px 10px; text-align: left; cursor: pointer; }
+#weeklyPlannerRoot .wp-choice:has(input:checked) { color: var(--text); }
+#weeklyPlannerRoot .wp-choices { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+#weeklyPlannerRoot .wp-inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 12px 0; }
+#weeklyPlannerRoot .wp-inline-form .wp-field { flex: 1 1 180px; margin: 0; }
+#weeklyPlannerRoot .wp-data-form { max-width: 580px; margin: 16px 0; }
+#weeklyPlannerRoot .wp-data-form > .wp-button { margin-top: 8px; }
+#weeklyPlannerRoot .wp-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+#weeklyPlannerRoot .wp-person { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+#weeklyPlannerRoot .wp-person-head { font-size: 1.1rem; }
+#weeklyPlannerRoot .wp-details { border: 1px solid var(--border); border-radius: var(--radius); margin: 10px 0; }
+#weeklyPlannerRoot .wp-details > summary { cursor: pointer; font-weight: 600; padding: 12px 14px; min-height: 44px; }
+#weeklyPlannerRoot .wp-details-content { padding: 0 14px 14px; min-width: 0; }
+#weeklyPlannerRoot .wp-attendance-day { border-top: 1px solid var(--border); padding-block: 12px; }
+#weeklyPlannerRoot .wp-attendance-meal { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: center; }
+#weeklyPlannerRoot .wp-attendance-meal > strong { min-width: 80px; }
+#weeklyPlannerRoot .wp-fieldset { margin-block: 12px; }
+#weeklyPlannerRoot .wp-target { margin-block: 10px; }
+#weeklyPlannerRoot .wp-selected-list, #weeklyPlannerRoot .wp-history-list { list-style: none; padding: 0; margin: 12px 0; }
+#weeklyPlannerRoot .wp-selected-list > li, #weeklyPlannerRoot .wp-history-list > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 10px; border-bottom: 1px solid var(--border); }
+#weeklyPlannerRoot .wp-history-list > li { align-items: flex-start; }
+#weeklyPlannerRoot .wp-selected-list > li > span, #weeklyPlannerRoot .wp-history-list > li > div:first-child { flex: 1; min-width: 0; }
+#weeklyPlannerRoot .wp-plain-list { margin: 8px 0; padding-left: 1.35em; }
+#weeklyPlannerRoot .wp-plain-list > li { margin-block: 4px; }
+#weeklyPlannerRoot .wp-review-person { padding: 8px 0; border-bottom: 1px solid var(--border); }
+#weeklyPlannerRoot .wp-wizard-actions { justify-content: flex-end; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+#weeklyPlannerRoot .wp-steps { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px; margin-bottom: 24px; }
+#weeklyPlannerRoot .wp-step { display: grid; gap: 6px; place-content: center; justify-items: center; min-height: 66px; padding: 9px 6px 12px; color: var(--text-muted); border: 0; border-bottom: 2px solid var(--border); border-radius: 0; background: transparent; text-align: center; cursor: pointer; }
+#weeklyPlannerRoot .wp-step > span:first-child { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 50%; font-weight: 650; }
+#weeklyPlannerRoot .wp-current { border-color: var(--accent-ink); color: var(--text); font-weight: 650; }
+#weeklyPlannerRoot .wp-current > span:first-child { background: var(--accent); color: #fff; border-color: var(--accent); }
+#weeklyPlannerRoot .wp-tabs { display: flex; align-items: stretch; flex-wrap: wrap; border-bottom: 1px solid var(--border); gap: 6px; margin-bottom: 20px; }
+#weeklyPlannerRoot .wp-tab { min-height: 44px; background: transparent; border: 0; padding: 10px 12px; border-bottom: 3px solid transparent; color: var(--text-muted); cursor: pointer; }
+#weeklyPlannerRoot .wp-tab-active { border-color: var(--accent-ink); color: var(--text); font-weight: 650; }
+#weeklyPlannerRoot .wp-result-content { min-width: 0; }
+#weeklyPlannerRoot .wp-schedule-actions { margin-bottom: 16px; }
+#weeklyPlannerRoot .wp-date-nav { display: none; }
+#weeklyPlannerRoot .wp-week-grid { display: grid; grid-template-columns: repeat(7,minmax(190px,1fr)); align-items: start; gap: 0; overflow-x: auto; padding: 4px 2px 12px; scrollbar-color: var(--border) var(--surface-alt); }
+#weeklyPlannerRoot .wp-day { min-width: 0; border-right: 1px solid var(--border); padding: 9px; }
+#weeklyPlannerRoot .wp-day:last-child { border-right: 0; }
+#weeklyPlannerRoot .wp-day > h3 { text-transform: capitalize; padding: 8px 0; margin-bottom: 8px; border-bottom: 2px solid var(--border); font-size: 1.06rem; }
+#weeklyPlannerRoot .wp-slot { padding: 12px 0; border-bottom: 1px solid var(--border); }
+#weeklyPlannerRoot .wp-slot-head { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+#weeklyPlannerRoot .wp-slot-head > h4 { margin: 0; font-size: 1.03rem; }
+#weeklyPlannerRoot .wp-meal-entry { border: 1px solid var(--border); border-radius: var(--radius); padding: 11px; margin: 10px 0; background: var(--surface-alt); }
+#weeklyPlannerRoot .wp-meal-entry > h4 { font-size: 1rem; }
+#weeklyPlannerRoot .wp-meal-entry p { font-size: .93rem; }
+#weeklyPlannerRoot .wp-meal-entry .wp-details { background: var(--surface); }
+#weeklyPlannerRoot .wp-meal-entry .wp-entry-actions { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; }
+#weeklyPlannerRoot .wp-unresolved { margin: 8px 0; padding: 0; list-style: none; }
+#weeklyPlannerRoot .wp-unresolved > li { padding: 10px; margin: 8px 0; background: var(--surface-alt); border: 1px solid var(--input-border); border-radius: 8px; }
+#weeklyPlannerRoot .wp-unresolved > li > span { display: block; margin-top: 4px; }
+#weeklyPlannerRoot .wp-editor { padding: 16px; margin: 12px 0 20px; border: 1px solid var(--accent-ink); border-radius: var(--radius); background: var(--surface); }
+#weeklyPlannerRoot .wp-editor h3 { margin-bottom: 10px; }
+#weeklyPlannerRoot .wp-nutrition-person { border-bottom: 1px solid var(--border); padding-block: 12px; }
+#weeklyPlannerRoot .wp-macros { display: flex; flex-wrap: wrap; gap: 4px 18px; font-variant-numeric: tabular-nums; }
+#weeklyPlannerRoot .wp-batch, #weeklyPlannerRoot .wp-shopping-row { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding: 12px 0; }
+#weeklyPlannerRoot .wp-shopping-row > div, #weeklyPlannerRoot .wp-batch > div { flex: 1 1 280px; min-width: 0; }
+#weeklyPlannerRoot .wp-shopping-row > .wp-choice { flex: 0 0 auto; }
+#weeklyPlannerRoot .wp-divider { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
+#weeklyPlannerRoot .wp-conflicts article { padding: 12px; margin-block: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+#weeklyPlannerRoot .wp-conflicts pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; padding: 12px; background: var(--surface-alt); }
+@media (max-width: 960px) {
+  #weeklyPlannerRoot .wp-date-nav { display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; margin-bottom: 12px; }
+  #weeklyPlannerRoot .wp-date-nav > .wp-field { flex: 1; margin: 0; }
+  #weeklyPlannerRoot .wp-date-nav > button { flex: 0 1 auto; }
+  #weeklyPlannerRoot .wp-week-grid { display: block; overflow: visible; padding: 0; }
+  #weeklyPlannerRoot .wp-day { display: none; border: 0; padding: 0; }
+  #weeklyPlannerRoot .wp-day.wp-day-active { display: block; }
+  #weeklyPlannerRoot .wp-meal-entry .wp-entry-actions { display: flex; flex-wrap: wrap; }
+}
+@media (max-width: 540px) {
+  #weeklyPlannerRoot { padding: 12px; }
+  #weeklyPlannerRoot .wp-grid-2, #weeklyPlannerRoot .wp-inventory { grid-template-columns: minmax(0,1fr); }
+  #weeklyPlannerRoot .wp-steps { gap: 4px; grid-template-columns: repeat(5,minmax(0,1fr)); }
+  #weeklyPlannerRoot .wp-step { min-height: 50px; padding: 8px 3px; }
+  #weeklyPlannerRoot .wp-step > span:nth-child(2) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  #weeklyPlannerRoot .wp-step > span:first-child { width: 32px; height: 32px; }
+  #weeklyPlannerRoot .wp-history-list > li { flex-wrap: wrap; }
+  #weeklyPlannerRoot .wp-tabs { gap: 0; }
+  #weeklyPlannerRoot .wp-tab { padding-inline: 8px; }
+  #weeklyPlannerRoot .wp-date-nav { flex-wrap: wrap; }
+  #weeklyPlannerRoot .wp-date-nav > .wp-field { order: -1; flex: 1 0 100%; }
+  #weeklyPlannerRoot .wp-date-nav > button { flex: 1 1 auto; }
+  #weeklyPlannerRoot .wp-attendance-meal { display: block; }
+}
+@media print {
+  #weeklyPlannerRoot { border: 0; padding: 0; background: transparent; }
+  #weeklyPlannerRoot button, #weeklyPlannerRoot .wp-tabs, #weeklyPlannerRoot .wp-date-nav, #weeklyPlannerRoot .wp-inventory, #weeklyPlannerRoot .wp-editor, #weeklyPlannerRoot .wp-actions, #weeklyPlannerRoot .wp-entry-actions, #weeklyPlannerRoot input { display: none !important; }
+  #weeklyPlannerRoot .wp-week-grid { display: block; overflow: visible; }
+  #weeklyPlannerRoot .wp-day { display: block !important; padding: 10px 0; border: 0; break-inside: avoid; }
+  #weeklyPlannerRoot .wp-slot, #weeklyPlannerRoot .wp-shopping-row { break-inside: avoid; }
+}
+#weeklyPlannerRoot .wp-table-scroll { max-width: 100%; overflow-x: auto; margin: 12px 0; }
+#weeklyPlannerRoot .wp-compare-table { width: 100%; border-collapse: collapse; table-layout: auto; }
+#weeklyPlannerRoot .wp-compare-table th, #weeklyPlannerRoot .wp-compare-table td { border-bottom: 1px solid var(--border); padding: 10px 12px; text-align: left; vertical-align: top; }
+#weeklyPlannerRoot .wp-compare-table thead th { background: var(--surface-alt); }
+#weeklyPlannerRoot .wp-compare-table tbody th { font-weight: 500; }
+#weeklyPlannerRoot .wp-date-nav { display: flex; align-items: flex-end; justify-content: flex-start; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+#weeklyPlannerRoot .wp-date-nav > .wp-field { flex: 0 1 270px; margin: 0; }
+#weeklyPlannerRoot .wp-day-active > h3 { border-color: var(--accent-ink); }
+@media (max-width: 960px) {
+  #weeklyPlannerRoot .wp-date-nav { justify-content: space-between; }
+  #weeklyPlannerRoot .wp-date-nav > .wp-field { flex: 1; }
+}
+@media (max-width: 540px) {
+  #weeklyPlannerRoot .wp-date-nav > .wp-field { flex: 1 0 100%; }
+}

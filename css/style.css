@@ -2719,3 +2719,33 @@ body.kb-compact #formIngredients tr { padding-block: 0.3rem; }
   #bookChoiceActions { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .45rem; }
   #bookChoiceActions .btn { padding: .4rem; }
 }
+
+/* Переключение между недельным и ручным меню. */
+#view-menu.weekly-menu-mode > .page { max-width: 1540px; }
+.menu-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+  justify-content: space-between;
+  margin: 1rem 0 1.5rem;
+}
+.menu-mode-tabs { display: flex; flex-wrap: wrap; gap: .4rem; }
+.menu-mode-tabs .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  box-shadow: inset 0 -2px var(--accent);
+}
+#manualMenuRoot > .section-head { margin: 0 0 .75rem; }
+#todayWeeklyMenu ul { margin: .5rem 0 .75rem; padding-inline-start: 1.5rem; }
+#todayWeeklyMenu li { margin-block: .4rem; }
+#todayWeeklyMenu h3 { margin-top: 0; }
+@media (max-width: 480px) {
+  .menu-mode-bar > #startWeeklyMenuBtn { width: 100%; }
+  .menu-mode-tabs { width: 100%; }
+  .menu-mode-tabs .btn { flex: 1; }
+}
+@media print {
+  .menu-mode-bar, #todayWeeklyMenu .btn { display: none !important; }
+}

@@ -46,8 +46,24 @@ const recipeHome = (() => {
     if (draft) html += button('class="home-line" id="homeDraft"',
       '<strong>' + esc(draft.title || "Новый рецепт") + '</strong><span>' + esc(draft.stage) +
       '</span><b>' + (draft.review ? "Продолжить сверку" : "Продолжить запись") + '</b>');
+    const weekly = weeklyTodayData();
+    if (weekly) {
+      const me = currentMemberId();
+      const person = weekly.plan.participants.some(member => member.id === me) ? me : null;
+      const dishes = weekly.slots.flatMap(slot => slot.entries.map(entry => {
+        const amount = person ? Number(entry.portions[person] || 0) : Object.values(entry.portions).reduce((sum, n) => sum + n, 0);
+        if (amount <= 0) return "";
+        const recipe = titleOf(entry.batch.recipeId);
+        const label = '<span><strong>' + esc(entry.batch.recipeTitle) + '</strong><span>' +
+          esc((WEEKLY_MEALS[slot.meal] || slot.meal) + " · " + menuPortions(amount)) + '</span></span>';
+        return recipe ? button('class="home-dish" data-dish="' + esc(recipe.id) + '"', picture(recipe) + label) :
+          '<div class="home-dish">' + label + '</div>';
+      })).join("");
+      html += '<h2>Сегодня по плану недели</h2>' + (dishes || '<p>Нет запланированных блюд.</p>') +
+        button('class="home-link" id="homeWeeklyMenu"', "Открыть меню недели");
+    }
     const planned = menuItems.filter(i => titleOf(i.recipeId));
-    if (planned.length) html += '<h2>В меню</h2>' + planned.map(item => {
+    if (planned.length) html += '<h2>' + (weekly ? 'Ручное меню' : 'В меню') + '</h2>' + planned.map(item => {
       const recipe = titleOf(item.recipeId);
       return button('class="home-dish" data-dish="' + esc(recipe.id) + '"', picture(recipe) +
         '<span><strong>' + esc(recipe.title) + '</strong><span>' + esc(menuPortions(item.servings)) + '</span></span>');
@@ -230,7 +246,8 @@ const recipeHome = (() => {
       el("recipeList").querySelector('[data-recipe-id="' + CSS.escape(String(recipe.id)) + '"]')?.click();
       if (d.resume) { el("cookBtn").focus({preventScroll:true}); openCookMode(recipe); }
     } else if (b.id === "homeDraft" || b.id === "bookDraft") recipeDraft.resume();
-    else if (b.id === "homeMenu") setView("menu");
+    else if (b.id === "homeMenu") openMenuMode("today");
+    else if (b.id === "homeWeeklyMenu") openMenuMode("week");
     else if (b.id === "homeFav") {
       onlyFavorites = true;
       renderFiltersAndList();

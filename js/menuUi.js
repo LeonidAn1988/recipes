@@ -7,8 +7,118 @@
 // штуках, литрах, килограммах (см. formatQuantity в nutrition.js).
 
 let menuItems = loadMenu();
+let menuMode = "today";
+let weeklyUiReady = false;
+const WEEKLY_MEALS = { breakfast: "Завтрак", lunch: "Обед", dinner: "Ужин", snack: "Перекус" };
+
+function weeklyUiAction(action) {
+  try {
+    if (!weeklyUiReady) throw new Error("Планировщик не загрузился");
+    action();
+  } catch (error) {
+    const root = el("weeklyPlannerRoot");
+    root.hidden = false;
+    const message = document.createElement("p");
+    message.setAttribute("role", "alert");
+    message.textContent = "Недельный планировщик недоступен. Его данные сохранены. Попробуйте обновить книгу либо вернитесь к ручному меню.";
+    root.replaceChildren(message);
+    console.error("Не удалось открыть недельное меню", error);
+  }
+}
+
+function setMenuMode(mode) {
+  menuMode = mode === "week" ? "week" : "today";
+  try { sessionStorage.setItem("recipes.menuMode", menuMode); } catch {}
+  const week = menuMode === "week";
+  el("menuModeToday").setAttribute("aria-pressed", String(!week));
+  el("menuModeWeek").setAttribute("aria-pressed", String(week));
+  el("view-menu").classList.toggle("weekly-menu-mode", week);
+  el("manualMenuRoot").classList.toggle("hidden", week);
+  el("startWeeklyMenuBtn").classList.toggle("hidden", week);
+  if (week) weeklyUiAction(() => weeklyPlannerUi.show());
+  else el("weeklyPlannerRoot").hidden = true;
+  if (activeView === "menu" && !week) renderMenuView();
+}
+
+function openMenuMode(mode) {
+  setMenuMode(mode);
+  if (activeView !== "menu") setView("menu");
+}
+
+function localMenuDate() {
+  const date = new Date();
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+function weeklyTodayData() {
+  try {
+    const { plans, activeId } = weeklyStore.getState();
+    const date = localMenuDate();
+    const includesToday = p => p.status === "approved" && p.slots.some(slot => slot.date === date);
+    const plan = plans.find(p => p.id === activeId && includesToday(p));
+    if (!plan) return null;
+    const batches = new Map(plan.batches.map(batch => [batch.id, batch]));
+    const slots = plan.slots.filter(slot => slot.date === date).map(slot => ({
+      ...slot, entries: slot.entries.flatMap(entry => {
+        const batch = batches.get(entry.batchId);
+        return batch ? [{ ...entry, batch }] : [];
+      })
+    }));
+    return { plan, slots };
+  } catch { return null; }
+}
+
+function renderTodayWeeklyMenu() {
+  const root = el("todayWeeklyMenu");
+  const today = weeklyTodayData();
+  root.classList.toggle("hidden", !today);
+  if (!today) return;
+  const heading = document.createElement("h3");
+  heading.textContent = "Сегодня по недельному плану";
+  const list = document.createElement("ul");
+  const names = new Map(today.plan.participants.map(person => [person.id, person.name]));
+  for (const slot of today.slots) {
+    for (const entry of slot.entries) {
+      const row = document.createElement("li");
+      const portions = Object.entries(entry.portions).filter(([, amount]) => amount > 0)
+        .map(([id, amount]) => `${names.get(id) || "Участник"} · ${menuPortions(amount)}`).join(", ");
+      row.textContent = `${WEEKLY_MEALS[slot.meal] || slot.meal}: ${entry.batch.recipeTitle}${portions ? ` — ${portions}` : ""}`;
+      list.append(row);
+    }
+  }
+  if (!list.childElementCount) {
+    const row = document.createElement("li");
+    row.textContent = "На сегодня блюда не запланированы.";
+    list.append(row);
+  }
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "btn btn-secondary";
+  open.textContent = "Открыть меню недели";
+  open.addEventListener("click", () => openMenuMode("week"));
+  root.replaceChildren(heading, list, open);
+}
 
 function initMenuUi() {
+  try {
+    weeklyPlannerUi.init();
+    weeklyUiReady = true;
+  } catch (error) {
+    console.error("Не удалось запустить недельное меню", error);
+  }
+  try {
+    if (sessionStorage.getItem("recipes.menuMode") === "week") setMenuMode("week");
+  } catch {}
+  el("menuModeToday").addEventListener("click", () => setMenuMode("today"));
+  el("menuModeWeek").addEventListener("click", () => setMenuMode("week"));
+  el("startWeeklyMenuBtn").addEventListener("click", () => {
+    setMenuMode("week");
+    weeklyUiAction(() => weeklyPlannerUi.start());
+  });
+  window.addEventListener("weekly-store-change", () => {
+    if (activeView === "recipes" && el("recipeHome").dataset.mode === "today" && !el("homeToday").hidden) renderRecipeList();
+    if (activeView === "menu" && menuMode === "today") renderTodayWeeklyMenu();
+  });
   const more = document.createElement("button");
   more.id = "addMoreToMenuBtn";
   more.type = "button";
@@ -135,7 +245,7 @@ function renderRecipeMenuAction(recipeId) {
 function openOrAddRecipeMenu() {
   if (!selectedId) return;
   if (!menuItems.some(item => item.recipeId === selectedId)) return addRecipeToMenu(selectedId);
-  setView("menu");
+  openMenuMode("today");
   el("menuRecipeSelect").value = selectedId;
   el("menuRecipeSelect").focus({ preventScroll: true });
 }
@@ -244,6 +354,11 @@ function calcMenu(planned = menuItems) {
 
 function renderMenuView() {
   updateMenuBadge();
+  if (menuMode === "week") {
+    weeklyUiAction(() => weeklyPlannerUi.render());
+    return;
+  }
+  renderTodayWeeklyMenu();
   fillMenuRecipeSelect();
 
   const { items, day, shopping } = calcMenu();

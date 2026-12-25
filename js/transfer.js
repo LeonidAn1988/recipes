@@ -2,6 +2,7 @@
 const deviceTransfer = (() => {
   const format = "recipes-device-transfer";
   const bookKeys = new Set(Object.values(STORAGE_KEYS));
+  const weeklyKeys = new Set(typeof weeklyStore === "undefined" ? [] : Object.values(weeklyStore.keys));
   const plainKeys = new Set(["recipes.theme", "recipes.profile", "recipes.canning.safetyOpen"]);
   const jsonKeys = new Set(["recipes.cook", "recipes.timers", "recipes.trash.v1"]);
   const drafts = /^recipes\.(?:new|review)Draft\.v1\.(.+)$/;
@@ -22,7 +23,7 @@ const deviceTransfer = (() => {
   function allowed(key, session) {
     const draftOwner = drafts.exec(key)?.[1];
     if (session) return sessionKeys.has(key) || bookId(draftOwner);
-    if (bookKeys.has(key) || plainKeys.has(key) || jsonKeys.has(key) || bookId(scopes.exec(key)?.[1]) || bookId(draftOwner)) return true;
+    if (bookKeys.has(key) || weeklyKeys.has(key) || plainKeys.has(key) || jsonKeys.has(key) || bookId(scopes.exec(key)?.[1]) || bookId(draftOwner)) return true;
     if (!key.startsWith(journalPrefix)) return false;
     try {
       const ids = JSON.parse(key.slice(journalPrefix.length));
@@ -65,6 +66,11 @@ const deviceTransfer = (() => {
         data[key] = value;
       } catch { fail(key); }
       if (bookKeys.has(key) || isPlain(key)) continue;
+      if (weeklyKeys.has(key)) {
+        try { weeklyStore.validateTransferSection(key, data[key]); }
+        catch { fail(key); }
+        continue;
+      }
       const list = key === "recipes.trash.v1" || key === "recipes.timers" || key.startsWith("recipes.cookLog.");
       if (list && !bookRows(data[key])) fail(key);
       if (key.startsWith("recipes.cookLarge.") && typeof data[key] !== "boolean") fail(key);
@@ -186,6 +192,11 @@ const deviceTransfer = (() => {
   function mergeValue(before, incoming, path, conflicts) {
     if (before === undefined) return incoming;
     if (incoming === undefined || same(before, incoming)) return before;
+    if (weeklyKeys.has(path)) {
+      const merged = weeklyStore.mergeTransferSection(path, before, incoming);
+      for (const conflict of merged.conflicts) conflicts.add(path + ": " + conflict.path);
+      return merged.value;
+    }
     if (path === "recipes.tombstones" || path.endsWith(".itemUpdatedAt")) {
       const out = { ...before };
       for (const [key, value] of Object.entries(incoming)) {
@@ -358,10 +369,11 @@ const deviceTransfer = (() => {
       "recipes.cook": "текущая готовка", "recipes.cookLarge": "размер текста", "recipes.trash": "корзина",
       "recipes.reviewDraft": "черновик сверки", "recipes.newDraft": "черновик рецепта", "recipes.theme": "оформление",
       "recipes.profile": "выбранный профиль", "recipes.timers": "таймеры", "recipes.home": "главная страница",
-      "recipes.view": "текущий раздел", "recipes.selected": "выбранный рецепт"
+      "recipes.view": "текущий раздел", "recipes.selected": "выбранный рецепт",
+      "recipes.weekly.shared.v1": "недельные меню, запасы и закупки", "recipes.weekly.private.v1": "личные ответы и черновик недельного меню"
     };
-    const mapped = Object.keys(labels).find(prefix => key === prefix || key.startsWith(prefix + "."));
-    return mapped ? labels[mapped] : key;
+    const mapped = Object.keys(labels).find(prefix => key === prefix || key.startsWith(prefix + ".") || key.startsWith(prefix + ": "));
+    return mapped ? labels[mapped] + (key.startsWith(mapped + ": ") ? key.slice(mapped.length) : "") : key;
   }
   function summary(file) {
     const storage = parseStorage(file.storage);
@@ -371,6 +383,8 @@ const deviceTransfer = (() => {
       "Профилей: " + n(storage[STORAGE_KEYS.profiles]?.members), "Записей дневника: " + diary.reduce((total, [, rows]) => total + n(rows), 0),
       "Фотографий готовок: " + file.photos.length, "Записей корзины: " + n(storage["recipes.trash.v1"]),
       "Черновиков: " + [...Object.keys(file.storage), ...Object.keys(file.session)].filter(key => drafts.test(key)).length,
+      ...(storage["recipes.weekly.shared.v1"] ? ["Недельных меню: " + n(storage["recipes.weekly.shared.v1"].plans)] : []),
+      ...(storage["recipes.weekly.private.v1"] ? ["Личные ответы и черновик недельного меню: включены в копию."] : []),
       ...(file.unknownCount ? ["Неизвестных разделов: " + file.unknownCount + ". Они не попали в копию, обратитесь за помощью до переноса."] : [])].join("\n");
   }
   return { snapshot, inspect, plan, apply, summary, conflictTitle };
