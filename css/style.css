@@ -1066,6 +1066,7 @@ a { color: var(--accent-ink); text-underline-offset: 0.15em; }
   .app-header,
   .sidebar,
   .detail-actions,
+  #recipeCalculationVariant,
   .page-head .btn,
   .menu-add,
   .filters-row,

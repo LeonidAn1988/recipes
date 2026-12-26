@@ -47,7 +47,7 @@ const fixture = fixtureFile ? JSON.parse(fs.readFileSync(fixtureFile, 'utf8')).d
       ids: recipes.map(r => r.id), starter: DEFAULT_RECIPES.length, profiles: loadProfiles().members.length,
       data: Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)]))
     }), Object.keys(fixture));
-    assert.equal(initial.starter, 200);
+    assert.equal(initial.starter, 202);
     assert.ok(fixture['recipes.data'].every(recipe => initial.ids.includes(recipe.id)), 'existing recipes retained');
     assert.equal(initial.profiles, fixture['recipes.profiles'].members.length);
     await page.locator('#tabBar [data-tab-view="menu"]').click();

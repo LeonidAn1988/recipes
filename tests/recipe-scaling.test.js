@@ -80,7 +80,7 @@ function auditScales(api) {
 
 test('В каждой стартовой карточке пропорционально меняются общие КБЖУ, клетчатка, выход и количества на шагах', () => {
   const counts = auditScales(openBook());
-  assert.equal(counts.recipes, 200);
+  assert.equal(counts.recipes, 202);
   console.log('Проверено', counts);
 });
 

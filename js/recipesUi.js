@@ -1021,6 +1021,26 @@ function renderDetail() {
   const notice = el("recipeNotice");
   notice.textContent = recipe.notes || "";
   notice.classList.toggle("hidden", !recipe.notes);
+  const variantButton = el("recipeCalculationVariant");
+  const variantId = Object.hasOwn(MEASURED_RECIPE_VARIANTS, recipe.id) ? MEASURED_RECIPE_VARIANTS[recipe.id] : null;
+  const relatedId = variantId || Object.keys(MEASURED_RECIPE_VARIANTS).find(id => MEASURED_RECIPE_VARIANTS[id] === recipe.id);
+  const related = recipes.find(item => item.id === relatedId);
+  el("nutritionDetails").querySelector("summary h3").textContent = relatedId && !variantId
+    ? "Пищевая ценность варианта" : "Пищевая ценность исходного рецепта";
+  variantButton.classList.toggle("hidden", !related);
+  variantButton.textContent = related ? (variantId ? "Открыть вариант с измеряемыми ингредиентами" : "Открыть исходный рецепт") : "";
+  variantButton.onclick = related ? () => {
+    clearCookMenuTarget();
+    setRecipeMenuOrigin(null);
+    selectedId = related.id;
+    renderRecipeList();
+    renderDetail();
+    document.querySelector(".content").scrollTop = 0;
+    openMobileDetail();
+    if (history.state?.recipeDetail) history.replaceState({ recipeDetail: selectedId }, "");
+    el("detailTitle").tabIndex = -1;
+    el("detailTitle").focus({ preventScroll: true });
+  } : null;
   el("detailMethod").textContent = methodLabel(recipe.method || "raw");
   const author = authorName(recipe.createdBy);
   el("detailAuthor").textContent = author ? "добавил(а): " + author : "";

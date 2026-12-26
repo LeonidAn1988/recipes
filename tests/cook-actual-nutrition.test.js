@@ -12,9 +12,9 @@ function near(a, b, label) {
 function openBook(data = {}) {
   const storage = new Map(Object.entries(data).map(([k,v])=>[k,typeof v==='string'?v:JSON.stringify(v)]));
   const ctx = vm.createContext({console,structuredClone,localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)}});
-  vm.runInContext(['products','recipes','store','nutrition'].map(name=>fs.readFileSync(path.join(__dirname,'..','js',name+'.js'),'utf8')).join('\n') + `
+  vm.runInContext(['products','recipes','store','nutrition','weeklyPlanner'].map(name=>fs.readFileSync(path.join(__dirname,'..','js',name+'.js'),'utf8')).join('\n') + `
     this.api={recipes:loadRecipes(),calcRecipe,scaleRecipe,calculateCookNutrition,cookActualSnapshot,
-      validCookActual,publicCookActual,reportionCookActual,findProduct,setCustomProducts: items => {customProducts=items;PRODUCTS=buildProducts();}};
+      validCookActual,publicCookActual,reportionCookActual,findProduct,weeklyPlanner,setCustomProducts: items => {customProducts=items;PRODUCTS=buildProducts();}};
   `,ctx);
   return ctx.api;
 }
@@ -54,7 +54,41 @@ function auditAll(api) {
 }
 
 test('Фактический состав каждой стартовой карточки рассчитывается при готовке и сохраняет проверяемый снимок',()=>{
-  const result=auditAll(openBook());assert.equal(result.recipes,200);console.log('Фактический состав, встроенные:',result);
+  const result=auditAll(openBook());assert.equal(result.recipes,202);
+  assert.deepEqual(result.partial.map(item=>item.title),['Жареная курица с вафлями на пахте','Запечённая груша на овсяно-яблочной основе']);
+  console.log('Фактический состав, встроенные:',result);
+});
+test('Оба измеряемых варианта сохраняют полный расчёт при независимой правке ингредиентов',()=>{
+  const api=openBook();
+  const changes=[['seed-32-measured-v1',{'Куриное бедро во фритюре в панировке (без кожи)':400,'Растительное масло':45}],
+    ['child-baked-pear-apple-oats-maple-v1',{'Груша очищенная':180,'Кленовый сироп':20,'Овсяные хлопья':35}]];
+  for(const [id,amounts] of changes){
+    const recipe=api.recipes.find(item=>item.id===id);const run=session(api,recipe);
+    for (const [product,amount] of Object.entries(amounts)) run.ingredients.find(item=>item.product===product).amount=amount;
+    run.actualServings=2;run.actualYieldGrams=520;
+    const snapshot=api.cookActualSnapshot(recipe,run);
+    const reference=api.calcRecipe({...recipe,ingredients:run.ingredients,servings:2,yieldGrams:520}).total;
+    assert.ok(api.validCookActual(snapshot),id);assert.equal(snapshot.nutrition.complete,true,id);assert.equal(snapshot.nutrition.fiberComplete,true,id);
+    for (const key of metrics) {
+      near(snapshot.total[key],reference[key],id+' total '+key);
+      near(snapshot.nutrition[key],reference[key]/2,id+' portion '+key);
+      near(snapshot.total.per100g[key],reference[key]/5.2,id+' 100g '+key);
+    }
+    const engine = api.weeklyPlanner;
+    const input = {startDate:'2026-12-28',participants:[{id:'m',name:'Участник',portions:1,meals:['breakfast']}],
+      meals:['breakfast'],preferences:{batchCooking:true,batchDays:1,batchMeals:['breakfast']},seed:42};
+    let plan = engine.generate(input,[]);
+    plan = engine.addEntry(plan,plan.slots[0].id,id,{m:1},input,[recipe]);
+    plan = engine.addEntry(plan,plan.slots[1].id,id,{m:1},input,[recipe]);
+    assert.equal(plan.batches.length,1,id+' shared batch');
+    const actualPlan = engine.recordCookActual(plan,engine.cookTarget(plan,plan.batches[0]),snapshot,input,[recipe]).plan;
+    const summary = engine.summarize(actualPlan);
+    for (const key of metrics) {
+      near(summary.days[0].peopleById.m.totals[key],reference[key]/2,id+' first day '+key);
+      near(summary.days[1].peopleById.m.totals[key],reference[key]/2,id+' second day '+key);
+      near(summary.participants.m.weekly[key],reference[key],id+' week '+key);
+    }
+  }
 });
 test('Треска, фактическое количество масла и добавление овощей меняют КБЖУ и клетчатку',()=>{
   const api=openBook();const recipe=api.recipes.find(r=>r.id==='child-cod-yogurt-meatballs-gastronom-v1');

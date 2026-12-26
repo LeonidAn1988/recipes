@@ -7608,3 +7608,77 @@ if (lemonade) {
   lemonade.nutritionReview = { status: "reviewed", notes: ["Приблизительно по закладке выжатого лимонного сока, воды и сахара; размер и сочность лимонов влияют на массу сока. Лёд и газированная вода при подаче не включены."] };
   lemonade.source = [...lemonade.source, { title: "USDA FoodData Central — Lemon juice, raw, масса сока из одного лимона", url: "https://fdc.nal.usda.gov/food-details/167747/nutrients" }];
 }
+
+// Варианты с измеряемыми компонентами не заменяют исходные карточки,
+// их историю готовок или уже составленные меню.
+const MEASURED_RECIPE_VARIANTS = {
+  "seed-32": "seed-32-measured-v1",
+  "child-baked-pear-apple-oats-vkusvill-v1": "child-baked-pear-apple-oats-maple-v1"
+};
+
+function addMeasuredVariantNotice(recipe, note, source) {
+  const previous = { ingredients: recipe.ingredients, steps: recipe.steps, servings: recipe.servings,
+    notes: recipe.notes ?? null, source: recipe.source ?? null };
+  STARTER_RECIPE_PREVIOUS[recipe.id] = [...[STARTER_RECIPE_PREVIOUS[recipe.id]].flat().filter(Boolean), previous];
+  recipe.notes = `${recipe.notes || ""} ${note}`.trim();
+  recipe.source = [...(recipe.source || []), source];
+}
+
+if (friedChicken) {
+  const readyChicken = "Куриное бедро во фритюре в панировке (без кожи)";
+  const readyWeight = 1101;
+  const eurofir = { title: "EuroFIR — расчёт с учётом поглощённого масла и остатков ингредиентов", url: "https://www.eurofir.org/wp-admin/wp-content/uploads/2015/12/EUROFIR-RECIPE-GUIDELINE_FINAL_v171030.pdf#page=4" };
+  addMeasuredVariantNotice(friedChicken, "При изменении пропорций сырой панировки справочная оценка курицы перестаёт быть применимой. Для расчёта по фактической массе готовой курицы и независимой правки ингредиентов вафель откройте вариант по весу готовой курицы.", eurofir);
+  DEFAULT_RECIPES.push({
+    id: MEASURED_RECIPE_VARIANTS[friedChicken.id],
+    title: "Жареная курица с вафлями на пахте — по весу готовой курицы",
+    category: friedChicken.category, time: "30–40 мин с готовой курицей", servings: friedChicken.servings,
+    image: friedChicken.image, video: "", tags: [...friedChicken.tags], method: "fry",
+    ingredients: [{ product: readyChicken, amount: readyWeight, unit: "г" },
+      ...friedChicken.ingredients.slice(13).map(ingredient => ({ ...ingredient }))],
+    steps: [
+      { text: "Приготовить курицу по исходному рецепту или взять готовые жареные бёдра без кожи. Отделить кости и взвесить съедобное мясо с оставшейся панировкой; указать фактический вес в строке курицы.", kind: "prep" },
+      { text: "Разогреть вафельницу на режиме для теста на пахте.", kind: "prep" },
+      { text: "Соединить яйца, пахту и отмеренное растительное масло. В другой миске смешать муку, сахар и соль.", kind: "assembly" },
+      { text: "Влить жидкую смесь в сухую, вымешать до однородности и выпекать вафли порциями по инструкции к вафельнице.", kind: "heat", method: "bake" },
+      { text: "Разделить всю готовую курицу и вафли на выбранное количество порций. При подаче взбитого масла или кленового сиропа добавить их фактическую массу в состав готовки.", kind: "serve" }
+    ],
+    preparedComponent: { product: readyChicken, products: [readyChicken], amounts: [{ amount: readyWeight, unit: "г" }], anchorIndex: 0, yieldFactor: 1, remainingMethod: "bake" },
+    notes: "Расчётный вариант рецепта Breville: вафли из исходной закладки, курица по взвешенному готовому весу. 1101 г — ориентир выхода из исходных 1200 г сырой съедобной мякоти по USDA. Состав готовой курицы взят из USDA FNDDS 2706047 (бёдра без кожи, панировка съедена). Масло и панировка уже включены, повторно добавлять их в расчёт не нужно. Если домашняя панировка существенно отличается, это справочная оценка. Менять количество курицы и продуктов для вафель можно независимо. Для сырой курицы и приготовления панировки есть исходная карточка. Вес готовых курицы и вафель вместе лучше измерить перед делением на порции.",
+    nutritionReview: { status: "reviewed", notes: ["Расчёт по измеренной массе готовой съедобной курицы USDA и отдельным ингредиентам вафель; состав панировки справочный."] },
+    source: [...friedChicken.source]
+  });
+}
+
+const pearWithOats = DEFAULT_RECIPES.find(recipe => recipe.id === "child-baked-pear-apple-oats-vkusvill-v1");
+if (pearWithOats) {
+  const syrup = { title: "ВкусВилл — маркировка сиропа топинамбура, волокна не заявлены", url: "https://vkusvill.ru/goods/sirop-topinambura-19392/" };
+  const dietitians = { title: "Dietitians of Canada — запечённые груши с овсянкой и кленовым сиропом", url: "https://www.unlockfood.ca/en/Recipes/Desserts-and-Baked-Goods/Baked-Cinnamon-Pears-with-Oat-Topping.aspx" };
+  addMeasuredVariantNotice(pearWithOats, "Производитель сиропа топинамбура не указывает содержание пищевых волокон. После изменения пропорций исходное опубликованное значение 6 г на 100 г недействительно. Для независимого пересчёта откройте вариант с кленовым сиропом.", syrup);
+  DEFAULT_RECIPES.push({
+    id: MEASURED_RECIPE_VARIANTS[pearWithOats.id],
+    title: "Запечённая груша на овсяно-яблочной основе — с кленовым сиропом",
+    category: pearWithOats.category, time: pearWithOats.time, servings: pearWithOats.servings,
+    image: pearWithOats.image, video: "", tags: [...pearWithOats.tags], method: "bake",
+    ingredients: [
+      { product: "Овсяные хлопья", amount: 24, unit: "г" },
+      { product: "Какао-порошок", amount: 10.8, unit: "г" },
+      { product: "Пюре яблочное без сахара", amount: 137.3, unit: "г" },
+      { product: "Кленовый сироп", amount: 60, unit: "г" },
+      { product: "Кокосовое масло", amount: 14, unit: "г" },
+      { product: "Груша очищенная", amount: 260, unit: "г" }
+    ],
+    steps: [
+      { text: "Разогреть духовку до 180 °C. Вымыть груши, снять кожуру, удалить сердцевины и взвесить мякоть согласно закладке.", kind: "prep" },
+      { text: "Перемолоть овсяные хлопья. Соединить их с какао, кленовым сиропом, кокосовым маслом и несладким яблочным пюре. Перемешать.", kind: "assembly" },
+      { text: "Распределить смесь по небольшим жаропрочным формам и погрузить в неё кусочки груши. Оставить место у краёв форм.", kind: "assembly" },
+      { text: "Запекать при 180 °C около 20–30 минут до мягкости груш.", kind: "heat", method: "bake", device: "Духовка", temp: 180, minutes: 30 },
+      { text: "Дать немного остыть. Для ребёнка нарезать мягкие груши на удобные кусочки. Разделить всю основу и груши на порции.", kind: "serve" }
+    ],
+    notes: "Домашняя адаптация рецепта ВкусВилл: кленовый сироп заменяет 3 ст. л. сиропа топинамбура (60 г по исходной мере). Запечённые груши с овсянкой и кленовым сиропом также есть в рецептуре Dietitians of Canada; там сиропа меньше. Сладость можно уменьшать по вкусу, например до 20 г, и пересчитать состав. Все исходные меры пересчитаны в ориентировочные граммы, грушу взвешивать без кожуры и сердцевины. Для очищенной груши использована чешская национальная база пищевого состава; для кленового сиропа — USDA. Пищевые волокна рассчитаны по ингредиентам этого варианта; 6 г на 100 г, опубликованные ВкусВилл, относятся к исходному блюду. Для более точного расчёта на 100 г взвесьте весь готовый десерт.",
+    nutritionReview: { status: "reviewed", notes: ["КБЖУ и пищевые волокна рассчитаны по измеряемым ингредиентам, без переноса опубликованного значения исходной рецептуры."] },
+    source: [pearWithOats.source[0], dietitians,
+      { title: "USDA FoodData Central — чистый кленовый сироп", url: "https://fdc.nal.usda.gov/food-details/169661/nutrients" },
+      { title: "NutriDatabaze, код 0927 — очищенная сырая груша", url: "https://www.nutridatabaze.cz/en/food/?id=927" }]
+  });
+}

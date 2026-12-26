@@ -64,6 +64,68 @@ test('Готовая курица учитывает панировку и ма�
   assert.equal(changedCoating.gi, null);
 });
 
+test('Вариант по весу готовой курицы рассчитывает любой измеренный вес и независимую закладку вафель', () => {
+  const variant = copy(DEFAULT_RECIPES.find(recipe => recipe.id === 'seed-32-measured-v1'));
+  const original = DEFAULT_RECIPES.find(recipe => recipe.id === 'seed-32');
+  assert.deepEqual(variant.ingredients.slice(1), copy(original.ingredients.slice(13)));
+  variant.ingredients[0].amount = 400;
+  variant.ingredients.find(ingredient => ingredient.product === 'Растительное масло').amount = 90;
+  const { total } = calcRecipe(variant);
+  const waffles = calcRecipe({ ingredients: variant.ingredients.slice(1), method: 'bake', servings: variant.servings }).total;
+  const chicken = findProduct(variant.ingredients[0].product);
+  assert.equal(total.preparedComponent.grams, 400);
+  assert.equal(total.complete, true);
+  assert.equal(total.fiberComplete, true);
+  for (const key of ['kcal', 'protein', 'fat', 'carbs', 'fiber']) {
+    assert.ok(Math.abs(total[key] - (waffles[key] + 4 * chicken[key])) < 1e-8, key);
+  }
+  assert.ok(Math.abs(total.yieldGrams - (waffles.yieldGrams + 400)) < 1e-8);
+  assert.equal(original.ingredients[2].amount, 1200);
+});
+
+test('Вариант груши использует известный состав очищенной мякоти и кленового сиропа', () => {
+  const variant = copy(DEFAULT_RECIPES.find(recipe => recipe.id === 'child-baked-pear-apple-oats-maple-v1'));
+  const pear = findProduct('Груша очищенная');
+  const maple = findProduct('Кленовый сироп');
+  assert.deepEqual([pear.kcal, pear.protein, pear.fat, pear.carbs, pear.fiber, pear.waste], [46, 0.4, 0.2, 9.9, 1.5, 17]);
+  assert.deepEqual([maple.kcal, maple.protein, maple.fat, maple.carbs, maple.fiber], [260, 0.04, 0.06, 67.04, 0]);
+  assert.ok(pear.nutritionSource.includes('nutridatabaze.cz/en/food/?id=927'));
+  variant.ingredients.find(ingredient => ingredient.product === 'Овсяные хлопья').amount = 42;
+  variant.ingredients.find(ingredient => ingredient.product === 'Груша очищенная').amount = 180;
+  variant.ingredients.find(ingredient => ingredient.product === 'Кленовый сироп').amount = 20;
+  const { rows, total } = calcRecipe(variant);
+  assert.equal(total.complete, true);
+  assert.equal(total.fiberComplete, true);
+  assert.equal(total.fiberReference, undefined);
+  assert.ok(Math.abs(total.fiber - rows.reduce((sum, row) => sum + row.cooked.fiber, 0)) < 1e-8);
+  assert.equal(findProduct('Сироп топинамбура').fiber, null);
+});
+
+test('Измеряемые варианты добавляются в старую книгу без замены её рецептов, заметок, меню и дневников', () => {
+  const originals = ['seed-32', 'child-baked-pear-apple-oats-vkusvill-v1'];
+  const variants = ['seed-32-measured-v1', 'child-baked-pear-apple-oats-maple-v1'];
+  const saved = originals.map(id => {
+    const seed = DEFAULT_RECIPES.find(recipe => recipe.id === id);
+    return copy({ ...seed, ...[STARTER_RECIPE_PREVIOUS[id]].flat().at(-1) });
+  });
+  saved[0].notes = 'Личная заметка о панировке';
+  saved[1].ingredients[0].amount = 10;
+  saved[1].notes = 'Личный состав';
+  const diaryKey = 'recipes.cookLog.' + JSON.stringify(['test', originals[0]]);
+  const privateData = { 'recipes.menu': [{ recipeId: originals[0], servings: 3 }], 'recipes.profiles': { notes: { test: { [originals[1]]: 'Сохранить заметку' } } }, 'recipes.weekly.shared.v1': { example: true }, [diaryKey]: [{ id: 'existing' }] };
+  memory.clear();
+  memory.set('recipes.data', JSON.stringify(saved));
+  memory.set('recipes.seeded', JSON.stringify(DEFAULT_RECIPES.map(recipe => recipe.id).filter(id => !variants.includes(id))));
+  for (const [key, value] of Object.entries(privateData)) memory.set(key, JSON.stringify(value));
+  const migrated = copy(loadRecipes());
+  assert.equal(migrated.find(recipe => recipe.id === originals[0]).notes, saved[0].notes);
+  assert.deepEqual(migrated.find(recipe => recipe.id === originals[1]), saved[1]);
+  for (const id of variants) assert.equal(migrated.filter(recipe => recipe.id === id).length, 1);
+  for (const [key, value] of Object.entries(privateData)) assert.equal(memory.get(key), JSON.stringify(value));
+  assert.deepEqual(copy(loadRecipes()), migrated);
+  memory.clear();
+});
+
 test('Напитки рассчитываются по отмеренному соку или всей съедаемой закладке', () => {
   for (const id of ['drink-berry-infusion-v1', 'drink-light-compote-v1']) {
     const seed = DEFAULT_RECIPES.find(recipe => recipe.id === id);
