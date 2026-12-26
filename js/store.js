@@ -307,17 +307,20 @@ function loadRecipes() {
     const seed = DEFAULT_RECIPES.find(d => d.id === r.id);
     // Исправления применяем, пока исходные состав, шаги и порции сохранены.
     // Изменённую семьёй рецептуру сохраняем целиком, заметки — отдельно.
-    const previous = STARTER_RECIPE_PREVIOUS[r.id];
-    if (seed && previous && !r.ingredientVersions?.length && ["ingredients", "steps", "servings"].every(field =>
-      JSON.stringify(r[field]) === JSON.stringify(previous[field]))) {
-      Object.entries(previous).forEach(([field, value]) => {
-        if (JSON.stringify(r[field] ?? null) === JSON.stringify(value) &&
-            JSON.stringify(r[field]) !== JSON.stringify(seed[field])) {
+    const previous = [STARTER_RECIPE_PREVIOUS[r.id]].flat().filter(Boolean);
+    if (seed && previous.length && !r.ingredientVersions?.length) {
+      const applicable = previous.filter(version => ["ingredients", "steps", "servings"].every(field =>
+        JSON.stringify(r[field]) === JSON.stringify(version[field])));
+      const fields = new Set(applicable.flatMap(version => Object.keys(version)));
+      for (const field of fields) {
+        const unchanged = applicable.some(version => Object.hasOwn(version, field) &&
+          JSON.stringify(r[field] ?? null) === JSON.stringify(version[field]));
+        if (unchanged && JSON.stringify(r[field]) !== JSON.stringify(seed[field])) {
           r[field] = structuredClone(seed[field]);
           r.updatedAt = new Date().toISOString();
           tagsAdded = true;
         }
-      });
+      }
     }
     if (Object.hasOwn(r, "sourceText")) {
       delete r.sourceText;

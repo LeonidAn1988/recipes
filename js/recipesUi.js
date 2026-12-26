@@ -516,7 +516,9 @@ function renderNutrition(total, recipe = null) {
     note.className = "hint nutrition-note";
     note.setAttribute("role", "status");
     const missing = [...new Set(total.missing.map(ingredient => ingredient.product))];
-    note.textContent = reviewRequired
+    note.textContent = total.referenceInvalid
+      ? "Состав, пропорции или способ приготовления курицы изменились. Для справочного расчёта готового компонента сохраняйте исходные пропорции."
+      : reviewRequired
       ? (showDrinkInput ? "Показан состав исходных продуктов. " : "Расчёт готового блюда требует проверки. ") +
         (recipe.nutritionReview.notes || []).join(" ") + (missing.length ? ` Уточните продукт или количество: ${missing.join(", ")}.` : "")
       : (showPartial ? "Показана пищевая ценность только учтённых ингредиентов. " : "Расчёт КБЖУ недоступен. ") +
@@ -537,7 +539,11 @@ function renderNutrition(total, recipe = null) {
   const yieldText = total.yieldMeasured
     ? `Выход ${Math.round(total.yieldGrams)} г — по вашему взвешиванию.`
     : `Выход ≈ ${Math.round(total.yieldGrams)} г — оценка по способу приготовления; взвесьте готовое блюдо и укажите вес в рецепте, чтобы «на 100 г» было точным.`;
-  note.textContent = recipe?.nutritionBasis === "raw-mix"
+  note.textContent = total.preparedComponent
+    ? `Жареная курица (≈ ${Math.round(total.preparedComponent.grams)} г) рассчитана по справочному составу USDA готового блюда с панировкой и маслом, вафли — по ингредиентам и выпечке. ${yieldText}`
+    : total.allIngredientsIncluded
+      ? `Пищевая ценность рассчитана по всей закладке: употребляются и жидкость, и твёрдые ингредиенты. ${yieldText}`
+      : recipe?.nutritionBasis === "raw-mix"
     ? "КБЖУ показаны для сырой заготовки до варки. После приготовления изменится масса; точные значения на 100 г готового продукта можно получить, взвесив готовую партию."
     : total.method === "raw"
       ? `Без тепловой обработки. ${total.yieldMeasured ? yieldText : ""}`.trim()
@@ -608,7 +614,9 @@ function fiberText(value) {
 function renderFiberNote(container, total) {
   const note = document.createElement("p");
   note.className = "hint nutrition-note";
-  if (Number.isFinite(total.fiberReference?.perServing)) {
+  if (total.preparedComponent && total.fiberComplete) {
+    note.textContent = "Пищевые волокна курицы в панировке взяты из справочника USDA для готового продукта, вафель — по их ингредиентам.";
+  } else if (Number.isFinite(total.fiberReference?.perServing)) {
     note.textContent = `Пищевые волокна — ${fiberText(total.fiberReference.perServing)} г на исходную порцию по данным источника. ` +
       (total.complete || total.yieldMeasured
         ? "Значение на 100 г рассчитано по выходу блюда."
@@ -698,7 +706,7 @@ function renderIngredientsTable(recipe, rows, total) {
   const raw = total.raw;
   const cooked = total.method !== "raw";
   tfoot.appendChild(buildRow([
-    { text: recipe?.nutritionBasis === "raw-mix" ? "Итого, сырая заготовка" : cooked ? "Итого, сырые продукты" : "Итого" },
+    { text: total.preparedComponent ? "Итого, исходная закладка" : recipe?.nutritionBasis === "raw-mix" ? "Итого, сырая заготовка" : cooked ? "Итого, сырые продукты" : "Итого" },
     { text: "" },
     { text: "" },
     { text: Math.round(raw.grams), cls: "num" },
@@ -711,7 +719,7 @@ function renderIngredientsTable(recipe, rows, total) {
   ]));
   if (cooked) {
     tfoot.appendChild(buildRow([
-      { text: `После обработки (${methodLabel(total.method).toLowerCase()})` },
+      { text: total.preparedComponent ? "Готовая курица по USDA и вафли" : `После обработки (${methodLabel(total.method).toLowerCase()})` },
       { text: "" },
       { text: "" },
       { text: (total.yieldMeasured ? "" : "≈ ") + Math.round(total.yieldGrams), cls: "num" },

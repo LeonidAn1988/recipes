@@ -122,7 +122,7 @@ const weeklyPlanner = (() => {
       METRICS.forEach(metric => {
         const complete = metric === 'fiber' ? nutrition.fiberComplete : nutrition.complete;
         nutrition[metric] = complete ? num(total.perServing?.[metric]) : null;
-        nutrition.known[metric] = baseServings && recipe.nutritionReview?.status !== 'needs-review' ? num(total.perServing?.[metric === 'fiber' ? 'fiberKnown' : metric]) : null;
+        nutrition.known[metric] = baseServings && !total.referenceInvalid && recipe.nutritionReview?.status !== 'needs-review' ? num(total.perServing?.[metric === 'fiber' ? 'fiberKnown' : metric]) : null;
       });
       const ingredients = list(recipe.ingredients).map((ingredient, i) => {
         const name = String(ingredient.product || ingredient.name || '').trim();

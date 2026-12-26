@@ -311,6 +311,39 @@ function publishedFiberReference(recipe) {
   return seed.fiberReference;
 }
 
+// Некоторые блюда готовят из большой закладки, часть которой выбрасывают
+// (панировка, маринад). Для такой части используем справочник готового
+// продукта, сохраняя исходные количества для готовки и покупок.
+function calculatePreparedComponent(recipe, rows, method) {
+  const component = recipe.preparedComponent;
+  if (!component || method !== "fry" || !Array.isArray(component.products)) return null;
+  const { products, amounts, anchorIndex, yieldFactor, remainingMethod } = component;
+  if (!products.length || !Number.isInteger(anchorIndex) || anchorIndex < 0 ||
+      anchorIndex >= products.length || !(yieldFactor > 0) || !Number.isFinite(yieldFactor) ||
+      !Array.isArray(amounts) || amounts.length !== products.length ||
+      !COOKING_METHODS.some(item => item.id === remainingMethod) ||
+      !products.every((product, index) => recipe.ingredients[index]?.product === product) ||
+      !(rows[anchorIndex]?.grams > 0)) return null;
+  const originalGrams = amounts.map((ingredient, index) => {
+    const product = findProduct(products[index]);
+    return product && !product.custom ? toGrams(ingredient.amount, ingredient.unit, product) : 0;
+  });
+  if (!originalGrams.every(grams => Number.isFinite(grams) && grams > 0)) return null;
+  const scale = rows[anchorIndex].grams / originalGrams[anchorIndex];
+  // Допускаем округление бытовых мер при пересчёте, но не изменение
+  // рецептуры панировки или количества поглощённого масла.
+  if (!originalGrams.every((grams, index) => {
+    const expected = grams * scale;
+    return Math.abs(rows[index].grams - expected) <= Math.max(0.1, expected * 0.02);
+  })) return null;
+  const product = findProduct(component.product);
+  if (!product || product.custom) return null;
+  const values = calcIngredient({
+    product: component.product, amount: rows[anchorIndex].grams * yieldFactor, unit: "г"
+  });
+  return { ...values, product: component.product, count: products.length, remainingMethod };
+}
+
 // Считает итог по рецепту: суммы БЖУ, калорийность, пищевые волокна, ГИ и ГН.
 //
 // rows — ингредиенты в сыром виде (как в таблице рецепта).
@@ -321,6 +354,9 @@ function publishedFiberReference(recipe) {
 function calcRecipe(recipe) {
   const method = COOKING_METHODS.some(m => m.id === recipe.method) ? recipe.method : "raw";
   const rows = (recipe.ingredients || []).map(calcIngredient);
+  const prepared = calculatePreparedComponent(recipe, rows, method);
+  const referenceInvalid = Boolean(recipe.preparedComponent && !prepared);
+  const allIngredientsIncluded = recipe.nutritionBasis === "all-ingredients" && method === "boil";
   // Жидкости должно хватать на варку: минимум в 1,5 раза больше крупы.
   // Иначе это соус (сливки к пасте), а крупа варится в воде вне рецепта.
   const liquidGrams = rows.reduce((sum, r) => sum + (r.liquid ? r.grams : 0), 0);
@@ -337,10 +373,21 @@ function calcRecipe(recipe) {
     raw.protein += r.protein;
     raw.fat += r.fat;
     raw.carbs += r.carbs;
+    total.grams += r.grams;
+
+    // Эти строки входят в исходную закладку, а в готовом блюде уже
+    // учтены в справочном компоненте. Не складываем их второй раз.
+    if (prepared && i < prepared.count) {
+      r.cooked = { kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0 };
+      return;
+    }
 
     const product = r.known ? findProduct(recipe.ingredients[i].product) : null;
-    if (!product?.custom && Number.isFinite(product?.giByMethod?.[method])) r.gi = product.giByMethod[method];
-    const [lp, lf, lc] = product ? nutrientLoss(method, product, r.group) : [0, 0, 0];
+    const rowMethod = prepared ? prepared.remainingMethod : method;
+    if (!product?.custom && Number.isFinite(product?.giByMethod?.[rowMethod])) r.gi = product.giByMethod[rowMethod];
+    // Если съедают и выпивают всю закладку, переход нутриентов в отвар
+    // не считается потерей. Выход всё равно зависит от испарения.
+    const [lp, lf, lc] = product && !allIngredientsIncluded ? nutrientLoss(rowMethod, product, r.group) : [0, 0, 0];
     const lost = { protein: r.protein * lp, fat: r.fat * lf, carbs: r.carbs * lc };
     r.cooked = {
       protein: r.protein - lost.protein,
@@ -352,17 +399,24 @@ function calcRecipe(recipe) {
       kcal: Math.max(0, r.kcal - lost.protein * KCAL_PER_G.protein - lost.fat * KCAL_PER_G.fat - lost.carbs * KCAL_PER_G.carbs)
     };
 
-    total.grams += r.grams;
     total.kcal += r.cooked.kcal;
     total.protein += r.cooked.protein;
     total.fat += r.cooked.fat;
     total.carbs += r.cooked.carbs;
-    estimatedYield += r.grams * massFactor(method, r.group, r.liquid, hasLiquid);
+    estimatedYield += r.grams * (allIngredientsIncluded && !r.liquid
+      ? 1 : massFactor(rowMethod, r.group, r.liquid, hasLiquid));
   });
+  if (prepared) {
+    for (const nutrient of ["kcal", "protein", "fat", "carbs"]) total[nutrient] += prepared[nutrient];
+    estimatedYield += prepared.grams;
+  }
 
   total.raw = raw;
   total.method = method;
-  total.hasMeasuredIngredients = rows.some(r => r.known && r.grams > 0);
+  total.preparedComponent = prepared;
+  total.referenceInvalid = referenceInvalid;
+  total.allIngredientsIncluded = allIngredientsIncluded;
+  total.hasMeasuredIngredients = !referenceInvalid && rows.some(r => r.known && r.grams > 0);
   // Неизвестный продукт или неуказанное количество не означают ноль калорий.
   // Черновики OCR также нельзя выдавать за проверенный полный расчёт.
   total.complete = rows.every((r, i) => r.known &&
@@ -371,7 +425,7 @@ function calcRecipe(recipe) {
       findProduct(recipe.ingredients[i].product)?.protein === 0 &&
       findProduct(recipe.ingredients[i].product)?.fat === 0 &&
       findProduct(recipe.ingredients[i].product)?.carbs === 0))) &&
-    rows.length > 0 && recipe.nutritionReview?.status !== "needs-review";
+    rows.length > 0 && !referenceInvalid && recipe.nutritionReview?.status !== "needs-review";
   total.missing = (recipe.ingredients || []).filter((ing, i) =>
     !rows[i].known || (!(rows[i].grams > 0) &&
       !(ing.unit === "по вкусу" && findProduct(ing.product)?.kcal === 0 &&
@@ -380,17 +434,25 @@ function calcRecipe(recipe) {
 
   // Полнота расчёта волокон независима от полноты БЖУ. Например, масло
   // по вкусу даёт ноль волокон, хотя его вклад в калорийность неизвестен.
-  total.fiberMissing = [...new Set((recipe.ingredients || [])
+  const rawFiberMissing = [...new Set((recipe.ingredients || [])
     .filter((_, i) => rows[i].fiber === null).map(ing => ing.product))];
-  const fiberSum = rows.reduce((sum, r) => sum + (r.fiber ?? 0), 0);
+  total.fiberMissing = prepared
+    ? [...new Set([...recipe.ingredients.slice(prepared.count).filter((_, i) =>
+      rows[i + prepared.count].fiber === null).map(ing => ing.product),
+      ...(prepared.fiber === null ? [prepared.product] : [])])]
+    : rawFiberMissing;
+  const rawFiberSum = rows.reduce((sum, r) => sum + (r.fiber ?? 0), 0);
+  const fiberSum = prepared
+    ? rows.slice(prepared.count).reduce((sum, r) => sum + (r.fiber ?? 0), prepared.fiber ?? 0)
+    : rawFiberSum;
   total.fiberKnown = rows.some(r => r.fiber !== null) && Number.isFinite(fiberSum) &&
-    recipe.nutritionReview?.status !== "needs-review" ? fiberSum : null;
+    !referenceInvalid && recipe.nutritionReview?.status !== "needs-review" ? fiberSum : null;
   total.fiberComplete = total.fiberKnown !== null && !total.fiberMissing.length;
-  total.fiber = raw.fiber = total.fiberComplete ? fiberSum : null;
+  total.fiber = total.fiberComplete ? fiberSum : null;
   // Закладку можно показать отдельно даже для напитка, в котором часть
   // ингредиентов процеживается. Это не состав готовой жидкости.
-  raw.fiberKnown = rows.some(r => r.fiber !== null) && Number.isFinite(fiberSum) ? fiberSum : null;
-  if (raw.fiberKnown !== null && !total.fiberMissing.length) raw.fiber = fiberSum;
+  raw.fiberKnown = rows.some(r => r.fiber !== null) && Number.isFinite(rawFiberSum) ? rawFiberSum : null;
+  raw.fiber = raw.fiberKnown !== null && !rawFiberMissing.length ? rawFiberSum : null;
 
   // Калорийность по Атуотеру — как перекрёстная проверка табличных значений.
   total.kcalAtwater = total.protein * KCAL_PER_G.protein
@@ -416,6 +478,10 @@ function calcRecipe(recipe) {
   // сумму по известным продуктам и полный итог при полном покрытии.
   total.glKnown = carbsWithGi > 0 || total.carbs === 0 ? giWeightedSum / 100 : null;
   total.gl = total.carbs - carbsWithGi < 1e-8 ? total.glKnown : null;
+  if (referenceInvalid) {
+    total.gi = total.gl = total.glKnown = null;
+    total.giCoverage = 0;
+  }
 
   const measured = Number(recipe.yieldGrams) > 0 ? Number(recipe.yieldGrams) : 0;
   total.estimatedYield = estimatedYield;

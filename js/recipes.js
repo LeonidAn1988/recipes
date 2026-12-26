@@ -7490,12 +7490,114 @@ if (oatmealSoup) {
 const friedChicken = DEFAULT_RECIPES.find(recipe => recipe.id === "seed-32");
 if (friedChicken) {
   saveStarterNutritionChange(friedChicken);
-  friedChicken.notes = `${friedChicken.notes || ""} Для полного расчёта пищевой ценности жареной курицы нужно установить массу масла, поглощённого при жарке. Исходная карточка указывает масло для фритюра без количества; общий объём масла в посуде не равен съеденному.`.trim();
+  const previous = STARTER_RECIPE_PREVIOUS[friedChicken.id];
+  const priorNotes = `${friedChicken.notes || ""} Для полного расчёта пищевой ценности жареной курицы нужно установить массу масла, поглощённого при жарке. Исходная карточка указывает масло для фритюра без количества; общий объём масла в посуде не равен съеденному.`.trim();
+  STARTER_RECIPE_PREVIOUS[friedChicken.id] = [
+    { ...previous, preparedComponent: null },
+    { ...previous, notes: priorNotes, preparedComponent: null }
+  ];
+  friedChicken.ingredients = friedChicken.ingredients.map(ingredient =>
+    ingredient.product === "Растительное масло" && ingredient.unit === "по вкусу"
+      ? { ...ingredient, amount: 77, unit: "г" }
+      : ingredient);
+  friedChicken.steps = friedChicken.steps.map((step, index) => index === 4 ? {
+    ...step,
+    text: step.text + " Масло для фритюра налить по инструкции к посуде; 77 г в составе — ориентир поглощённого масла на исходную закладку, а не объём для заполнения фритюрницы."
+  } : step);
+  friedChicken.preparedComponent = {
+    product: "Куриное бедро во фритюре в панировке (без кожи)",
+    products: friedChicken.ingredients.slice(0, 13).map(ingredient => ingredient.product),
+    amounts: friedChicken.ingredients.slice(0, 13).map(({ amount, unit }) => ({ amount, unit })),
+    anchorIndex: 2,
+    yieldFactor: 0.63 / 0.88 / 0.78,
+    remainingMethod: "bake"
+  };
+  friedChicken.notes = "Для курицы используется справочный состав USDA FNDDS 2706047: готовая мякоть без кожи с панировкой и поглощённым маслом. В исходной домашней версии 1200 г сырой съедобной мякоти, выход около 1101 г готовой курицы (USDA Food Buying Guide: 0,63 фунта готовой мякоти из 0,88 фунта сырой; в справочном блюде 78% готовой мякоти). Ориентировочно 77 г масла уже включено в состав готовой курицы. Остатки пахты, яйца и муки учитываются через справочную готовую панировку; фактически наливаемое масло и подготовительная закладка зависят от посуды. Вафли рассчитаны отдельно по ингредиентам и выпечке. Масло и кленовый сироп для подачи не включены. Показатели курицы ориентировочные и масштабируются при сохранении пропорций панировки; при возможности взвесьте готовую курицу и вафли.";
+  friedChicken.nutritionReview = { status: "reviewed", notes: ["Готовая курица рассчитана по стандартному составу USDA, вафли по ингредиентам."] };
+  friedChicken.source = [
+    { title: "Breville Test Kitchen — Fried Chicken with Buttermilk Waffles", url: "https://inspiration.breville.com/inspiration/en-us/recipes/grills-presses-toasters/fried-chicken-with-buttermilk-waffles" },
+    { title: "Breville — исходная книга рецептов", url: "https://www.breville.com/content/dam/breville/au/assets/miscellaneous/recipe-cards/BWM640_thesmartwafflebook.pdf#page=41" },
+    { title: "USDA FNDDS — готовое куриное бедро без кожи в панировке", url: "https://fdc.nal.usda.gov/food-details/2706047/nutrients" },
+    { title: "USDA Food Buying Guide — выход сырого и готового мяса", url: "https://foodbuyingguide.fns.usda.gov/files/Reports/USDA_FBG_Section1_MeatsAndMeatAlternates_YieldTable.pdf#page=21" }
+  ];
 }
 
-// Лимонад содержит выжатый сок, а не три целых съеденных лимона.
-// Настои/компоты после удаления ингредиентов остаются на проверке, так как
-// без анализа неизвестен переход нутриентов в процеженную жидкость.
+// У напитков измеряем именно съедаемые и выпиваемые ингредиенты.
+// Сохраняем прежние состав и способ приготовления для миграции.
+function updateMeasuredDrink(id, changes, sources) {
+  const recipe = BEVERAGE_RECIPES.find(beverage => beverage.id === id);
+  if (!recipe) return;
+  saveStarterNutritionChange(recipe);
+  const previous = STARTER_RECIPE_PREVIOUS[id];
+  STARTER_RECIPE_PREVIOUS[id] = [...new Set([recipe.method, "raw"])].map(method =>
+    ({ ...previous, method, time: recipe.time, nutritionBasis: recipe.nutritionBasis ?? null }));
+  Object.assign(recipe, changes);
+  recipe.source = [...recipe.source, ...sources];
+}
+
+updateMeasuredDrink("drink-water-citrus-family-v1", {
+  ingredients: [{ product: "Вода", amount: 1000, unit: "мл" }, { product: "Лимонный сок", amount: 30, unit: "г" }],
+  steps: [
+    { text: "Вымыть лимон, выжать сок и отмерить 30 г без семян.", image: "" },
+    { text: "Смешать сок с питьевой водой и охладить.", image: "" },
+    { text: "Перемешать и разлить на четыре порции.", image: "" }
+  ],
+  notes: "Вода — основной напиток для утоления жажды. Кислые напитки не предлагать часто и не держать во рту; детям младше 2 лет не добавлять сахар и сироп. Исходно лимон настаивали кружочками; для рассчитываемой домашней версии используется 30 г отмеренного сока на 1 л воды. Весь сок входит в напиток.",
+  nutritionReview: { status: "reviewed", notes: ["В расчёте отмеренные сок и вода."] }
+}, [
+  { title: "University of Tennessee Extension — Water with Flavor", url: "https://www.healthyfamilies.tennessee.edu/recipes/water-with-flavor/" },
+  { title: "USDA — Lemon juice, raw", url: "https://fdc.nal.usda.gov/food-details/167747/nutrients" }
+]);
+
+updateMeasuredDrink("drink-berry-infusion-v1", {
+  method: "boil",
+  nutritionBasis: "all-ingredients",
+  steps: [
+    { text: "Отмерить малину и чернику, перебрать и промыть питьевой водой.", image: "" },
+    { text: "Воду довести до кипения, выключить нагрев, добавить ягоды и настоять под крышкой 10 минут.", image: "" },
+    { text: "Остудить. Разлить настой вместе со всеми ягодами поровну либо измельчить ягоды в блендере вместе с жидкостью и перемешать перед подачей. Не процеживать и не добавлять сахар.", image: "" }
+  ],
+  notes: "Несладкий ягодный напиток. Вся отмеренная малина и черника остаются в порциях, поэтому их клетчатка и КБЖУ включены. Исходный вариант допускал процеживание; для него состав жидкости неизвестен. Для ребёнка, которому неудобно жевать, измельчить ягоды. Учитывать индивидуальную переносимость. Не использовать для детей до 12 месяцев как замену грудному молоку или смеси.",
+  nutritionReview: { status: "reviewed", notes: ["В порциях остаются все ягоды и жидкость; использованы данные USDA для малины и Matvaretabellen для лесной черники."] }
+}, [
+  { title: "N.C. Cooperative Extension — Try Infused Water, расчёт при употреблении фруктов", url: "https://brunswick.ces.ncsu.edu/news/try-infused-water/" },
+  { title: "USDA — Raspberries, raw", url: "https://fdc.nal.usda.gov/food-details/167755/nutrients" },
+  { title: "Matvaretabellen — лесная черника", url: "https://www.matvaretabellen.no/en/blueberries-raw/" }
+]);
+
+updateMeasuredDrink("drink-light-compote-v1", {
+  method: "boil",
+  nutritionBasis: "all-ingredients",
+  steps: [
+    { text: "Яблоки вымыть, удалить сердцевину и взвесить 300 г съедобной части с кожурой. Нарезать.", image: "" },
+    { text: "Залить яблоки питьевой водой, довести до кипения и варить под крышкой при слабом кипении 8–10 минут.", image: "" },
+    { text: "Остудить под крышкой. Разделить яблоки и жидкость поровну на пять порций. Подавать без сахара; при необходимости измельчить мягкие яблоки вместе с отваром.", image: "" }
+  ],
+  notes: "Компот рассчитан на употребление и жидкости, и всех яблок. Фрукты содержат природные сахара. Если снимаете кожуру, выберите в рецепте «Яблоко очищенное» и взвесьте очищенную мякоть. Для исходного варианта, когда яблоки оставляют несъеденными, состав одного отвара неизвестен. Напиток не заменяет воду или основное молочное питание младенца.",
+  nutritionReview: { status: "reviewed", notes: ["В порциях учитываются все яблоки и отвар."] }
+}, [
+  { title: "Роспотребнадзор, МР 2.4.0162-19 — компот из свежих яблок без сахара, техкарта 11.5а", url: "https://mbdou231.minobr63.ru/wp-content/uploads/2023/02/MP-2.4.0162-19.pdf#page=93" },
+  { title: "Michigan State University Extension — Applesauce", url: "https://www.canr.msu.edu/grand_traverse/uploads/files/online%20recipe%20card_applesauce.pdf#page=1" }
+]);
+
+updateMeasuredDrink("drink-cranberry-mors-v1", {
+  method: "raw",
+  time: "10 мин + охлаждение",
+  ingredients: [{ product: "Клюквенный сок без сахара", amount: 300, unit: "г" }, { product: "Вода", amount: 2000, unit: "мл" }, { product: "Мёд", amount: 42, unit: "г" }],
+  steps: [
+    { text: "Отмерить 300 г 100% клюквенного сока без добавленного сахара и 2 л питьевой воды.", image: "" },
+    { text: "Растворить 42 г мёда в небольшом количестве тёплой воды из общей закладки, остудить.", image: "" },
+    { text: "Смешать сок, раствор мёда и оставшуюся воду. Охладить и разлить на восемь порций.", image: "" },
+    { text: "Хранить в холодильнике. Не использовать мёд в напитках для детей младше 2 лет.", image: "" }
+  ],
+  notes: "Домашний вариант на измеренном 100% клюквенном соке без добавленного сахара по принципу рецепта University of Michigan. Сохранены 2 л воды и количество мёда из исходной карточки; 300 г сока — выбранная новая закладка. В исходном варианте сок отжимали из 500 г ягод, варили жмых и процеживали; пищевую ценность такого отвара без анализа определить нельзя. Мёд относится к свободным сахарам, напиток не является лечебным средством.",
+  nutritionReview: { status: "reviewed", notes: ["В расчёте фактически отмеренные сок, вода и мёд."] }
+}, [
+  { title: "University of Michigan — Simple Refreshing Cranberry Sparkler, сок, вода и мёд", url: "https://hr.umich.edu/benefits-wellness/health/mhealthy/physical-well-being/nutrition/mhealthy-recipes/simple-refreshing-cranberry-sparkler" },
+  { title: "USDA — Cranberry juice, unsweetened", url: "https://fdc.nal.usda.gov/food-details/168117/nutrients" }
+]);
+
+// Лимонад также содержит выжатый сок.
 const lemonade = DEFAULT_RECIPES.find(recipe => recipe.id === "drink-lemonade-v1");
 if (lemonade) {
   saveStarterNutritionChange(lemonade);
