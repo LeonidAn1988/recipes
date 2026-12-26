@@ -117,6 +117,7 @@ function initCookMode() {
   root.addEventListener("change", onCookChange);
   root.addEventListener("toggle", e => {
     if (cook && e.target.matches(".cook-plan-products") && e.target.isConnected) cook.showProducts = e.target.open;
+    if (cook && e.target.matches(".cook-nutrition-live") && e.target.isConnected) cook.showNutrition = e.target.open;
   }, true);
   initCookJournal();
   document.addEventListener("keydown", e => {
@@ -170,9 +171,11 @@ function openCookMode(recipe, previousResult = null, repeat = null) {
   if (!previousResult) {
     if (!state.session) {
       const portions = parseServings(recipe.servings);
-      const factor = repeat ? (repeat.plannedServings && portions ? repeat.plannedServings / portions
+      const repeatedPortions = repeat?.actualNutrition?.servings || repeat?.actualServings || repeat?.plannedServings;
+      const factor = repeat ? (repeatedPortions && portions ? repeatedPortions / portions
         : repeat.scaleFactor || 1) : requestedFactor || 1;
-      state.session = startCookSession(recipe, factor);
+      const target = !repeat && typeof activeCookTarget === "function" ? activeCookTarget(recipe.id) : null;
+      state.session = startCookSession(recipe, factor, target);
     }
     const run = state.session;
     if (repeat) {
@@ -255,6 +258,7 @@ function closeCookMode() {
     state.session.view = cook.tab;
     if (!commitCook(state)) return;
   }
+  const menuNotice = cook.menuNotice;
   clearInterval(cook.tick);
   el("cookMode").classList.add("hidden");
   document.body.classList.remove("cook-open");
@@ -272,7 +276,7 @@ function closeCookMode() {
     target.focus({ preventScroll: true });
     if (returnToHistory) target.scrollIntoView({ block: "center" });
   }
-  if (saved) announce("Результат сохранён в дневнике готовки.");
+  if (saved) announce(menuNotice || "Результат сохранён в дневнике готовки.");
 }
 
 async function requestWakeLock() {
@@ -367,6 +371,7 @@ function cookProducts(steps, ingredients) {
     return `<section class="cook-prep">
       <h3>Продукты под рукой</h3>
       ${cookBatchHint()}
+      ${cookLiveNutrition()}
       <p class="hint">Отметьте, что подготовили.${steps.length ? " Галочки на шагах отдельные." : ""}</p>
       ${rows}${add}
       <p class="hint">Нажмите на карандаш, чтобы изменить продукт или количество.</p>
@@ -378,10 +383,10 @@ function cookProducts(steps, ingredients) {
     </section>`;
   }
   if (cook.tab === "list") {
-    return `${cookBatchHint()}<details class="cook-plan-products" ${cook.showProducts ? "open" : ""}>
+    return `${cookBatchHint()}${cookLiveNutrition()}<details class="cook-plan-products" ${cook.showProducts ? "open" : ""}>
       <summary>Продукты шага${now.length ? ` (${now.length})` : ""}</summary>${rows}${add}</details>`;
   }
-  return `${cookBatchHint()}${now.length ? `<div class="cook-needs"><div class="cook-needs-title">На этом шаге</div>${rows}</div>` : ""}${add}`;
+  return `${cookBatchHint()}${cookLiveNutrition()}${now.length ? `<div class="cook-needs"><div class="cook-needs-title">На этом шаге</div>${rows}</div>` : ""}${add}`;
 }
 
 function cookTimerButton(step) {

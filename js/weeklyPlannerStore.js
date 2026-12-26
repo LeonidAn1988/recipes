@@ -69,6 +69,12 @@ const weeklyStore = (() => {
       days: Math.max(0, (lastUse - Date.parse(batch.availableUntil || batch.cookDate)) / 86400000)
     };
   }
+  function validateBatchActual(batch) {
+    if (batch.actual == null) return;
+    requireValue(batch.status === "cooked" && typeof validCookActual === "function" &&
+      validCookActual(batch.actual) && batch.actual.recipeId === batch.recipeId &&
+      number(batch.actualServings) && batch.actualServings >= 0, "фактический состав партии");
+  }
   function validatePlan(p) {
     requireValue(object(p) && p.version === 1 && id(p.id) && day(p.startDate) && date(p.createdAt) && date(p.updatedAt) &&
       ["approved", "archived"].includes(p.status), "утверждённый план");
@@ -80,11 +86,13 @@ const weeklyStore = (() => {
     const totals = portionTotals(p);
     for (const b of batches) {
       requireValue(id(b.recipeId) && typeof b.recipeTitle === "string" && day(b.cookDate) && number(b.baseServings) &&
+        (b.instanceId == null || id(b.instanceId)) &&
         b.baseServings > 0 && number(b.servings) && b.servings >= 0 && Math.abs(b.servings - (totals.get(b.id) || 0)) <= 1e-8 &&
         object(b.snapshot) && ["planned", "cooked"].includes(b.status) &&
         (b.actualServings == null || number(b.actualServings) && b.actualServings >= 0) &&
         (b.availableUntil == null || day(b.availableUntil)), "партия готовки");
       requireValue(Array.isArray(b.snapshot.ingredients) && b.snapshot.ingredients.every(object) && object(b.snapshot.nutrition), "снимок рецепта");
+      validateBatchActual(b);
     }
     const slots = rows(p.slots, "расписание");
     const start = Date.parse(p.startDate);
@@ -134,6 +142,7 @@ const weeklyStore = (() => {
     safe(value);
     requireValue(object(value) && value.version === 1 && (value.answers == null || object(value.answers)) &&
       (value.draft == null || object(value.draft)) && (value.preferences == null || object(value.preferences)), "личные настройки");
+    if (Array.isArray(value.draft?.batches)) value.draft.batches.forEach(validateBatchActual);
     return { ...emptyPrivate(), ...value };
   }
   function read(key, fallback, validate = value => value) {
@@ -193,8 +202,8 @@ const weeklyStore = (() => {
       ...(Array.isArray(p.shoppingDays) ? { shoppingDays: p.shoppingDays.filter(day => Number.isInteger(day) && day >= 0 && day < 7) } : {}), issues: [],
       participants: p.participants.map(m => scalars(m, ["id", "name"])),
       slots,
-      batches: p.batches.map(b => ({ ...scalars(b, ["id", "recipeId", "recipeTitle", "cookDate", "baseServings", "servings", "status", "actualServings", "availableUntil", "confirmedStorage"]),
-        snapshot: publicSnapshot(b.snapshot) }))
+      batches: p.batches.map(b => ({ ...scalars(b, ["id", "instanceId", "recipeId", "recipeTitle", "cookDate", "baseServings", "servings", "status", "actualServings", "availableUntil", "confirmedStorage"]),
+        snapshot: publicSnapshot(b.snapshot), ...(b.actual == null ? {} : { actual: publicCookActual(b.actual) }) }))
     };
   }
   // Токен ревизии учитывает содержимое плана. При слиянии чужих изменений
@@ -311,6 +320,27 @@ const weeklyStore = (() => {
     });
     return outcome.ok ? { ...outcome, plan: copy(saved) } : outcome;
   }
+  function attachCookResult(target, actual, { answers = null, recipes = null, context = {} } = {}) {
+    const outcome = result(() => {
+      const snapshot = publicCookActual(actual);
+      requireValue(snapshot && target?.kind === "week", "фактический состав и выбранная неделя");
+      if (target.scope === "draft") {
+        const raw = localStorage.getItem(PRIVATE);
+        const privateValue = getPrivate();
+        const record = weeklyPlanner.recordCookActual(privateValue.draft, target, snapshot, answers, recipes, context);
+        if (record.unchanged) return record;
+        const value = validatePrivate({ ...privateValue, draft: record.plan });
+        write({ [PRIVATE]: value }, { [PRIVATE]: raw });
+        notify();
+        return { plan: copy(record.plan) };
+      }
+      const current = getState().plans.find(plan => plan.id === target.planId);
+      const record = weeklyPlanner.recordCookActual(current, target, snapshot, answers, recipes, context);
+      if (record.unchanged) return record;
+      return savePlan(record.plan, { activate: false, expectedRevision: revision(current) });
+    });
+    return outcome;
+  }
   function deletePlan(planId) { return saveShared(state => chooseActive({ ...state, plans: state.plans.filter(p => p.id !== planId) }, state.activeId)); }
   function setActive(planId) { return saveShared(state => ({ ...state, activeId: planId })); }
   function update(patch) {
@@ -341,6 +371,8 @@ const weeklyStore = (() => {
       if (right === undefined && !context.rightTombstones?.[marker]) return copy(left);
     }
     const field = path[path.length - 1];
+    if (field === "actual" || (path[path.length - 2] === "batches" && object(left) && object(right) &&
+        left.actual && right.actual && !same(left.actual, right.actual))) return conflict(left, right, context, path);
     if (field === "updatedAt" && date(left) && date(right)) return Date.parse(left) >= Date.parse(right) ? left : right;
     if (sections.has(field) && Array.isArray(left) && Array.isArray(right) && (!context.hasBase || Array.isArray(base) || base === undefined)) {
       const l = new Map(left.map(row => [row.id, row]));
@@ -689,6 +721,6 @@ const weeklyStore = (() => {
       if (document.visibilityState === "visible") refresh();
     });
   }
-  return { getState, getPrivate, getStatus, revision, savePrivate, savePlan, deletePlan, setActive, update, undo, exportData, importData,
+  return { getState, getPrivate, getStatus, revision, savePrivate, savePlan, attachCookResult, deletePlan, setActive, update, undo, exportData, importData,
     sync, setSyncEnabled, resolveConflict, keys: { shared: SHARED, private: PRIVATE }, validateTransferSection, mergeTransferSection };
 })();

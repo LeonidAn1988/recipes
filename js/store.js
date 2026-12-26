@@ -160,7 +160,10 @@ function saveBookChanges(changes, previousRecipes, { restore = false, localOnly 
     const ids = new Set(recordIds(name, value, after));
     for (const id of recordIds(name, old, before)) {
       if (!id || ids.has(id)) continue;
-      tombstones[id] = nextTime(old.itemUpdatedAt?.[id]);
+      const previous = name === "menu"
+        ? old.find(item => "menu:" + item.recipeId === id)?.updatedAt
+        : old.itemUpdatedAt?.[id];
+      tombstones[id] = nextTime(previous);
       changed = true;
     }
     if (name === "profiles" || name === "planner") {
@@ -371,8 +374,11 @@ function saveRecipes(list, { localOnly } = {}) {
     const inBook = i => !removed.has(i.recipeId);
     if (!menu.every(inBook)) {
       changes.menu = menu.filter(inBook);
-      const planned = new Set(changes.menu.map(i => i.recipeId));
-      const needed = new Set(list.filter(r => planned.has(r.id)).flatMap(r => r.ingredients.map(i => i.product)));
+      const byId = new Map(list.map(recipe => [recipe.id, recipe]));
+      const needed = new Set(changes.menu.flatMap(item => {
+        const ingredients = item.actual?.ingredients || byId.get(item.recipeId)?.ingredients || [];
+        return ingredients.map(ingredient => ingredient.product);
+      }));
       for (const product of Object.keys(planner.checked)) {
         if (needed.has(product)) continue;
         delete planner.checked[product];
@@ -428,11 +434,39 @@ function loadMenu() {
   return Array.isArray(stored) ? stored : [];
 }
 
-function saveMenu(items, planner) {
+function saveMenu(items, planner, { replace = false } = {}) {
   const old = new Map(loadMenu().map(i => [i.recipeId, i]));
-  const menu = items.map(i => old.get(i.recipeId)?.servings === i.servings
-    ? old.get(i.recipeId)
-    : { ...i, updatedAt: new Date().toISOString() });
+  const tombstones = readJson(STORAGE_KEYS.tombstones, {});
+  const menu = items.map(item => {
+    const previous = old.get(item.recipeId);
+    const sameServings = previous?.servings === item.servings;
+    const sameActual = JSON.stringify(previous?.actual ?? null) === JSON.stringify(item.actual ?? null);
+    if (previous && !replace && sameServings && sameActual) return previous;
+    const updatedAt = new Date(Math.max(Date.now(), (Date.parse(previous?.updatedAt) || 0) + 1,
+      (Date.parse(tombstones["menu:" + item.recipeId]) || 0) + 1)).toISOString();
+    const next = { ...item, updatedAt };
+    if (previous && !replace) {
+      // Два устройства могут независимо уточнить число порций и сохранить
+      // фактический состав. Для этих правок нужны независимые метки.
+      if (previous.entryId) next.entryId = previous.entryId;
+      else delete next.entryId;
+      next.entryCreatedAt = previous.entryCreatedAt || previous.updatedAt || new Date(0).toISOString();
+      next.servingsUpdatedAt = sameServings
+        ? previous.servingsUpdatedAt || previous.updatedAt || new Date(0).toISOString()
+        : updatedAt;
+      if (!sameActual) next.actualUpdatedAt = updatedAt;
+      else if (previous.actualUpdatedAt) next.actualUpdatedAt = previous.actualUpdatedAt;
+    } else {
+      next.entryId = newId("day");
+      next.entryCreatedAt = updatedAt;
+      next.servingsUpdatedAt = updatedAt;
+      // В новый день или шаблон прежняя готовка не переносится.
+      if (item.actual) next.actualUpdatedAt = updatedAt;
+      else delete next.actualUpdatedAt;
+    }
+    if (!item.actual) delete next.actual;
+    return next;
+  });
   return saveBookChanges(planner ? { menu, planner } : { menu });
 }
 
@@ -482,8 +516,13 @@ const bookList = (list, test) => Array.isArray(list) && list.every(test);
 const bookRows = (list, test = () => true) =>
   bookList(list, r => bookObject(r) && bookId(r.id) && test(r)) &&
   new Set(list.map(r => r.id)).size === list.length;
+const menuTime = value => value == null || typeof value === "string" &&
+  Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const bookMenu = items => bookList(items, i => bookObject(i) && bookId(i.recipeId) &&
-  Number.isFinite(i.servings) && i.servings > 0) && new Set(items.map(i => i.recipeId)).size === items.length;
+  Number.isFinite(i.servings) && i.servings > 0 && (i.entryId == null || bookId(i.entryId)) &&
+  menuTime(i.entryCreatedAt) && menuTime(i.servingsUpdatedAt) && menuTime(i.actualUpdatedAt) &&
+  (i.actual == null || typeof validCookActual === "function" && validCookActual(i.actual) &&
+    i.actual.servings > 0 && i.actual.recipeId === i.recipeId)) && new Set(items.map(i => i.recipeId)).size === items.length;
 const bookMap = (map, test) => bookObject(map) &&
   Object.entries(map).every(([id, value]) => bookId(id) && test(value));
 
@@ -568,7 +607,10 @@ function validateBook(data) {
     check(bookList(data.customProducts, isValidProduct) &&
       new Set(data.customProducts.map(p => p.name)).size === data.customProducts.length, "Продукты");
   }
-  if (data.menu != null) check(bookMenu(data.menu), "Меню");
+  if (data.menu != null) {
+    check(bookMenu(data.menu), "Меню");
+    for (const item of data.menu) if (item.actual) item.actual = publicCookActual(item.actual);
+  }
   for (const [name, defaults] of Object.entries(SECTION_DEFAULTS)) {
     if (data[name] == null) continue;
     check(bookObject(data[name]), name);
@@ -592,6 +634,9 @@ function validateBook(data) {
     } else if (name === "planner") {
       check(bookList(section.pantry, bookString) && bookObject(section.checked) &&
         bookRows(section.templates, t => bookMenu(t.items)), "Покупки и шаблоны");
+      for (const template of section.templates) {
+        for (const item of template.items) if (item.actual) item.actual = publicCookActual(item.actual);
+      }
     }
   }
 }
@@ -642,7 +687,10 @@ function mergeById(current = [], incoming = []) {
 
 function importSections(changes, imported, replace, ids) {
   const mapId = id => ids.get(id) || id;
-  const mapItems = items => items.map(i => ({ ...i, recipeId: mapId(i.recipeId) }));
+  const mapItems = items => items.map(i => {
+    const recipeId = mapId(i.recipeId);
+    return { ...i, recipeId, ...(i.actual ? { actual: { ...i.actual, recipeId } } : {}) };
+  });
   if (replace) changes.menu = mapItems(imported.menu || []);
   else if (imported.menu) {
     const current = loadMenu();

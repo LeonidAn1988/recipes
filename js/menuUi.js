@@ -137,6 +137,7 @@ function initMenuUi() {
   el("printMenuBtn").addEventListener("click", () => window.print());
 
   el("clearMenuBtn").addEventListener("click", () => {
+    menuItems = loadMenu();
     if (menuItems.length === 0) return;
     if (!confirm("Очистить меню? Отметки «куплено» тоже снимутся.")) return;
     const planner = loadSection("planner");
@@ -156,12 +157,13 @@ function initMenuUi() {
     e.preventDefault();
     const name = el("templateName").value.trim();
     if (!name) return el("templateName").focus();
+    menuItems = loadMenu();
     if (!menuItems.length) {
       alert("Меню пустое — сначала добавьте блюда.");
       return;
     }
     const planner = loadSection("planner");
-    planner.templates.push({ id: newId("tpl"), name, items: menuItems.map(i => ({ ...i })) });
+    planner.templates.push({ id: newId("tpl"), name, items: menuItems.map(({ recipeId, servings }) => ({ recipeId, servings })) });
     if (!saveSection("planner", planner)) return;
     el("templateName").value = "";
     renderTemplates();
@@ -179,7 +181,7 @@ function purchaseCovers(saved, entry) {
     (!entry.unmeasured.length || JSON.stringify(saved.unmeasured) === JSON.stringify(entry.unmeasured));
 }
 
-function saveMenuItems(next, planner) {
+function saveMenuItems(next, planner, options) {
   if (!planner) {
     const current = loadSection("planner");
     const checked = Object.keys(current.checked);
@@ -195,12 +197,74 @@ function saveMenuItems(next, planner) {
       }
     }
   }
-  if (!saveMenu(next, planner)) return false;
+  if (!saveMenu(next, planner, options)) return false;
   menuItems = loadMenu();
   return true;
 }
 
+function dailyMenuActual(item) {
+  const actual = item?.actual;
+  return actual && actual.recipeId === item.recipeId && actual.servings > 0 &&
+    validCookActual(actual) ? actual : null;
+}
+
+function dailyCookExpected(item) {
+  return {
+    entryId: item.entryId || null,
+    servings: item.servings,
+    updatedAt: item.updatedAt || null,
+    actualUpdatedAt: item.actualUpdatedAt || null,
+    actualCookId: item.actual?.cookId || null
+  };
+}
+
+function dailyCookTarget(recipeId, { allowCreate = false } = {}) {
+  if (!recipes.some(recipe => recipe.id === recipeId)) return null;
+  const item = loadMenu().find(item => item.recipeId === recipeId);
+  if (item) return { kind: "day", recipeId, date: localMenuDate(), expected: dailyCookExpected(item) };
+  return allowCreate ? { kind: "day", recipeId, date: localMenuDate(), create: true, expected: null } : null;
+}
+
+// Привязка результата не меняет выбранное в меню число порций и не
+// восстанавливает удалённую или заново добавленную строку.
+function attachDailyCookActual(target, actual) {
+  const snapshot = publicCookActual(actual);
+  if (!snapshot || target?.kind !== "day" || target.recipeId !== snapshot.recipeId) {
+    return { ok: false, error: "Не удалось связать готовку с меню дня." };
+  }
+  if (!(snapshot.servings > 0)) return { ok: false, error: "Укажите число фактически приготовленных порций." };
+  const liveRecipes = readJson(STORAGE_KEYS.recipes, recipes);
+  if (!Array.isArray(liveRecipes) || !liveRecipes.some(recipe => recipe.id === target.recipeId)) {
+    return { ok: false, error: "Этот рецепт больше недоступен в семейной книге." };
+  }
+  if (target.date !== localMenuDate()) {
+    return { ok: false, error: "Дата меню дня изменилась. Выберите актуальное меню в дневнике." };
+  }
+  const current = loadMenu();
+  const item = current.find(row => row.recipeId === target.recipeId);
+  if (item && JSON.stringify(publicCookActual(item.actual)) === JSON.stringify(snapshot) &&
+      (target.create || (item.entryId || null) === target.expected?.entryId)) return { ok: true };
+  if (target.create ? Boolean(item) : !item ||
+    JSON.stringify(dailyCookExpected(item)) !== JSON.stringify(target.expected)) {
+    return { ok: false, error: "Меню дня изменилось. Выберите актуальное блюдо в дневнике." };
+  }
+  const next = target.create
+    ? [...current, { recipeId: snapshot.recipeId, servings: snapshot.servings, actual: snapshot }]
+    : current.map(row => row === item ? { ...row, actual: snapshot } : row);
+  menuItems = current;
+  if (!saveMenuItems(next)) return { ok: false, error: "Не удалось сохранить фактический состав в меню дня." };
+  if (typeof activeView !== "undefined") {
+    if (activeView === "menu" && menuMode === "today") renderMenuView();
+    else {
+      updateMenuBadge();
+      if (activeView === "recipes" && selectedId === target.recipeId) renderRecipeMenuAction(target.recipeId);
+    }
+  }
+  return { ok: true };
+}
+
 function addMenuItems(items) {
+  menuItems = loadMenu();
   const next = menuItems.map(i => ({ ...i }));
   for (const { recipeId, servings } of items) {
     const existing = next.find(i => i.recipeId === recipeId);
@@ -291,26 +355,32 @@ function calcMenu(planned = menuItems) {
     const recipe = recipes.find(r => r.id === item.recipeId);
     if (!recipe) return;
 
-    const { rows, total } = calcRecipe(recipe);
-    const base = parseServings(recipe.servings) || 1;
+    const actual = dailyMenuActual(item);
+    const { rows, total } = actual ? { rows: actual.ingredients, total: actual.total } : calcRecipe(recipe);
+    const base = actual?.servings || parseServings(recipe.servings) || 1;
     const factor = item.servings / base;
 
     const fiber = total.fiber === null || !(factor > 0) ? null : total.fiber * factor;
     const fiberKnown = total.fiberKnown === null || !(factor > 0) ? null : total.fiberKnown * factor;
     const scaled = {
       complete: total.complete,
-      kcal: total.kcal * factor,
-      protein: total.protein * factor,
-      fat: total.fat * factor,
-      carbs: total.carbs * factor,
+      kcal: Number.isFinite(total.kcal) ? total.kcal * factor : 0,
+      protein: Number.isFinite(total.protein) ? total.protein * factor : 0,
+      fat: Number.isFinite(total.fat) ? total.fat * factor : 0,
+      carbs: Number.isFinite(total.carbs) ? total.carbs * factor : 0,
       fiber: Number.isFinite(fiber) ? fiber : null,
       fiberKnown: Number.isFinite(fiberKnown) ? fiberKnown : null,
       gl: total.gl === null ? null : total.gl * factor,
       glKnown: total.glKnown === null ? null : total.glKnown * factor,
       gi: total.gi
     };
-    if (total.hasMeasuredIngredients && recipe.nutritionReview?.status !== "needs-review") {
-      scaled.knownNutrition = { kcal: scaled.kcal, protein: scaled.protein, fat: scaled.fat, carbs: scaled.carbs };
+    const calculatedKnown = actual
+      ? Object.keys(knownNutrition).every(key => Number.isFinite(actual.nutrition.known[key]))
+      : total.hasMeasuredIngredients && recipe.nutritionReview?.status !== "needs-review";
+    if (calculatedKnown) {
+      scaled.knownNutrition = actual
+        ? Object.fromEntries(Object.keys(knownNutrition).map(key => [key, actual.nutrition.known[key] * item.servings]))
+        : { kcal: scaled.kcal, protein: scaled.protein, fat: scaled.fat, carbs: scaled.carbs };
       for (const key of Object.keys(knownNutrition)) knownNutrition[key] += scaled.knownNutrition[key];
       hasKnownNutrition = true;
     }
@@ -333,7 +403,7 @@ function calcMenu(planned = menuItems) {
       giWeightedSum += total.gi * recipeCarbsWithGi;
     }
 
-    (recipe.ingredients || []).forEach((ing, i) => {
+    (actual?.ingredients || recipe.ingredients || []).forEach((ing, i) => {
       const key = ing.product;
       const product = findProduct(key);
       const entry = shopping.get(key) || {
@@ -348,7 +418,8 @@ function calcMenu(planned = menuItems) {
       const grams = rows[i].grams * factor;
       if (grams > 0) {
         entry.netGrams += grams;
-        entry.grams += grossFromNet(grams, ingredientWaste(ing, product));
+        entry.grams += actual && Number.isFinite(ing.grossGrams)
+          ? ing.grossGrams * factor : grossFromNet(grams, ingredientWaste(ing, product));
       } else if (ing.unit === "по вкусу") {
         entry.byTaste = true;
       } else {
@@ -359,7 +430,8 @@ function calcMenu(planned = menuItems) {
       shopping.set(key, entry);
     });
 
-    items.push({ item, recipe, scaled });
+    items.push({ item, recipe, scaled, actual });
+    if (actual) day.hasActual = true;
   });
 
   day.gi = carbsWithGi > 0 ? giWeightedSum / carbsWithGi : null;
@@ -437,7 +509,7 @@ function renderMenuItems(items, day) {
   const tbody = el("menuItemsBody");
   tbody.innerHTML = "";
 
-  items.forEach(({ item, recipe, scaled }) => {
+  items.forEach(({ item, recipe, scaled, actual }) => {
     const titleBtn = document.createElement("button");
     titleBtn.type = "button";
     titleBtn.className = "link-btn";
@@ -449,9 +521,43 @@ function renderMenuItems(items, day) {
       selectedId = recipe.id;
       setView("recipes");
       openMobileDetail(origin);
-      const current = menuItems.find(i => i.recipeId === recipe.id);
-      if (current) setRecipeScaleForServings(recipe.id, current.servings);
+      const current = dailyCookTarget(recipe.id);
+      setRecipeScaleForServings(recipe.id, current?.expected.servings || item.servings, current);
     });
+    const title = document.createElement("div");
+    title.append(titleBtn);
+    const actualNote = document.createElement("div");
+    actualNote.className = "hint";
+    const updateActualNote = current => {
+      const saved = dailyMenuActual(current);
+      actualNote.textContent = saved
+        ? `По фактической готовке · приготовлено ${menuPortions(saved.servings)}`
+          + (saved.servings < current.servings - 1e-8 ? `, в меню ${menuPortions(current.servings)}` : "")
+        : current?.actual ? "Фактический состав требует проверки" : "";
+    };
+    if (item.actual) {
+      updateActualNote(item);
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "link-btn";
+      reset.textContent = "Вернуть расчёт по рецепту";
+      reset.addEventListener("click", () => {
+        if (!confirm("Вернуть расчёт по рецепту? Запись в дневнике готовки сохранится.")) return;
+        const latest = menuItems = loadMenu();
+        const current = latest.find(row => row.recipeId === recipe.id);
+        if (!current || (current.entryId || null) !== (item.entryId || null) ||
+            current.actual?.cookId !== item.actual?.cookId) return renderMenuView();
+        const next = latest.map(row => {
+          if (row !== current) return row;
+          const restored = { ...row };
+          delete restored.actual;
+          return restored;
+        });
+        if (saveMenuItems(next)) renderMenuView();
+      });
+      title.append(actualNote, reset);
+      if (actual) titleBtn.title = "Открыть рецепт для новой готовки";
+    }
 
     const servingsInput = document.createElement("input");
     servingsInput.type = "number";
@@ -463,8 +569,9 @@ function renderMenuItems(items, day) {
     servingsInput.className = "servings-input";
     servingsInput.addEventListener("change", () => {
       const value = Number(servingsInput.value);
+      menuItems = loadMenu();
       const current = menuItems.find(i => i.recipeId === recipe.id);
-      if (!current) return;
+      if (!current || (current.entryId || null) !== (item.entryId || null)) return renderMenuView();
       if (!Number.isFinite(value) || value <= 0) {
         servingsInput.value = current.servings;
         announce("Число порций должно быть больше нуля. Сохранено прежнее значение.");
@@ -481,6 +588,8 @@ function renderMenuItems(items, day) {
       const updated = result.items.find(i => i.recipe.id === recipe.id);
       const row = servingsInput.closest("tr");
       menuNutrients(updated.scaled).forEach(({ text }, i) => { row.cells[i + 2].textContent = text; });
+      if (current.actual?.cookId !== item.actual?.cookId) return renderMenuView();
+      updateActualNote(updated.item);
       renderMenuFoot(result.day);
       renderMenuSummary(result.day);
       renderShoppingList(result.shopping, { amountsOnly: true });
@@ -493,12 +602,15 @@ function renderMenuItems(items, day) {
     removeBtn.title = "Убрать из меню";
     removeBtn.setAttribute("aria-label", `Убрать «${recipe.title}» из меню`);
     removeBtn.addEventListener("click", () => {
+      menuItems = loadMenu();
+      const current = menuItems.find(i => i.recipeId === recipe.id);
+      if (!current || (current.entryId || null) !== (item.entryId || null)) return renderMenuView();
       const next = menuItems.filter(i => i.recipeId !== recipe.id);
       if (saveMenuItems(next)) renderMenuView();
     });
 
     tbody.appendChild(buildRow([
-      { node: titleBtn },
+      { node: title },
       { node: servingsInput, cls: "num" },
       ...menuNutrients(scaled),
       { node: removeBtn, cls: "actions" }
@@ -531,6 +643,13 @@ function renderMenuFoot(day) {
 function renderMenuSummary(day) {
   const wrap = el("menuSummary");
   wrap.innerHTML = "";
+  const actualNote = () => {
+    if (!day.hasActual) return;
+    const note = document.createElement("p");
+    note.className = "hint nutrition-note";
+    note.textContent = "Для блюд с сохранённой готовкой учтён фактический состав на порцию. Количество порций берётся из меню.";
+    wrap.appendChild(note);
+  };
   if (!day.complete) {
     wrap.appendChild(nutritionCard(day.knownNutrition ? "Учтено за день" : "Всего за день",
       { ...day, ...day.knownNutrition }, { fiberOnly: !day.knownNutrition }));
@@ -540,6 +659,7 @@ function renderMenuSummary(day) {
       "У одного или нескольких рецептов неполный состав или требуется проверка готового блюда. ГИ меню недоступен." +
       (!day.fiberComplete ? " Пищевые волокна учтены только по блюдам и ингредиентам с доступными данными." : "");
     wrap.appendChild(note);
+    actualNote();
     return;
   }
   wrap.appendChild(nutritionCard("Всего за день", day));
@@ -576,6 +696,7 @@ function renderMenuSummary(day) {
     note.textContent = "Итог пищевых волокон неполный: проверьте данные о волокнах и количествах ингредиентов в блюдах меню.";
     wrap.appendChild(note);
   }
+  actualNote();
 }
 
 // Отделы магазина в порядке обхода: категории продуктов сводятся к отделам.
@@ -769,7 +890,8 @@ function onTemplateAction(e) {
   const planner = loadSection("planner");
   const t = planner.templates.find(x => x.id === btn.dataset.id);
   if (!t) return;
-  const valid = t.items.filter(i => recipes.some(r => r.id === i.recipeId));
+  const valid = t.items.filter(i => recipes.some(r => r.id === i.recipeId))
+    .map(({ recipeId, servings }) => ({ recipeId, servings }));
   if (btn.dataset.tpl === "del") {
     if (!confirm(`Удалить шаблон «${t.name}»?`)) return;
     planner.templates = planner.templates.filter(x => x.id !== t.id);
@@ -780,7 +902,7 @@ function onTemplateAction(e) {
   } else if (btn.dataset.tpl === "load") {
     if (menuItems.length && !confirm(`Заменить текущее меню шаблоном «${t.name}»?`)) return;
     planner.checked = {};
-    if (!saveMenuItems(valid, planner)) return;
+    if (!saveMenuItems(valid, planner, { replace: true })) return;
     if (valid.length < t.items.length) alert(`Пропущено удалённых рецептов: ${t.items.length - valid.length}.`);
   } else {
     if (!addMenuItems(valid)) return;

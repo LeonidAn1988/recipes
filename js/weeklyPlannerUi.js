@@ -95,6 +95,35 @@ const weeklyPlannerUi = (() => {
     return { pantry, stock: state.stock || [], prices: state.prices || [], feedback: state.feedback || {}, previousPlan, answers: plan && canEditWithAnswers() ? answers : null,
       history: state.plans || [], bought: state.bought || {} };
   }
+  function cookTargets(recipeId, cookId = null) {
+    try {
+      const draft = local().draft;
+      const plans = [...(draft ? [draft] : []), ...shared().plans.filter(item => item.status === 'approved')];
+      return plans.flatMap(item => (item.batches || []).filter(b => b.recipeId === recipeId).map(batch => {
+        const target = weeklyPlanner.cookTarget(item, batch, cookId);
+        const status = batch.actual ? 'состав уже записан' : batch.status === 'cooked' ? 'уже приготовлено' : 'запланировано';
+        const label = `Неделя ${rangeLabel(item.startDate)}${item.status === 'draft' ? ' (черновик)' : ''} · ${dayLabel(batch.cookDate)} · ${formatPortionCount(batch.servings)} порц. по плану · ${status}`;
+        return target ? {target, label} : null;
+      }).filter(Boolean));
+    } catch { return []; }
+  }
+  function attachCookResult(target, actual) {
+    try {
+      const data = local();
+      const savedAnswers = target.scope === 'draft' ? data.draft?.id === target.planId :
+        data.answerPlanId === target.planId && !data.draft;
+      const checkedAnswers = savedAnswers && data.mode !== 'questionnaire' ? data.answers : null;
+      const result = weeklyStore.attachCookResult(target, actual, {
+        answers: checkedAnswers, recipes: getRecipes(), context: { ...context(), answers: checkedAnswers }
+      });
+      if (result.ok && plan?.id === target.planId && plan.status === target.scope) {
+        plan = result.plan;
+        if (plan.status === 'approved') baseRevision = revisionOf(plan);
+        if (root && !root.hidden && !editor && !busy && mode === 'result') render();
+      }
+      return result;
+    } catch (e) { return { ok: false, error: e.message }; }
+  }
   function person(id, name, favorites = []) {
     return { id, name, portions: 1, meals: ['breakfast','lunch','dinner'], excludeProducts: [], allergens: [], requireTags: [],
       warnProducts: [], targets: {}, favorites: Array.isArray(favorites) ? favorites : Object.keys(favorites || {}),
@@ -155,6 +184,7 @@ const weeklyPlannerUi = (() => {
     window.addEventListener('weekly-store-change', () => {
       if (autoSaving || root.hidden || busy || mode === 'questionnaire' || editor) return;
       if (mode === 'result' && plan?.status === 'approved') {plan = shared().plans.find(p => p.id === plan.id) || null;baseRevision=revisionOf(plan);}
+      if (mode === 'result' && plan?.status === 'draft') { const current = local().draft; if (current?.id === plan.id) plan = current; }
       if (!plan && mode === 'result') mode = 'home';
       render();
     });
@@ -162,8 +192,11 @@ const weeklyPlannerUi = (() => {
   }
   function show() {
     init(); if (!root) return; root.hidden=false;
-    if(!storageBlocked&&!editor&&!busy&&mode==='result'&&plan?.status==='approved') {
-      try {plan=shared().plans.find(p=>p.id===plan.id)||null;baseRevision=revisionOf(plan);if(!plan)mode='home';}
+    if(!storageBlocked&&!editor&&!busy&&mode==='result'&&plan) {
+      try {
+        if (plan.status === 'approved') { plan=shared().plans.find(p=>p.id===plan.id)||null;baseRevision=revisionOf(plan);if(!plan)mode='home'; }
+        else if (plan.status === 'draft') { const current = local().draft; if (current?.id === plan.id) plan = current; }
+      }
       catch {storageBlocked=true;}
     }
     render();
@@ -300,9 +333,10 @@ const weeklyPlannerUi = (() => {
       action('Перенести','entry-edit',{type:'move',slot:slot.id,entry:entry.id},{small:true,aria:`Перенести ${titleText}, ${dayLabel(slot.date)} ${MEALS[slot.meal]}`}),
       action('Убрать','entry-edit',{type:'skip',slot:slot.id,entry:entry.id},{small:true,aria:`Убрать ${titleText}, ${dayLabel(slot.date)} ${MEALS[slot.meal]}`})].join(''):'';
     const reasons=(entry.reasons||[]).map(reasonText).filter(Boolean);
-    const ingredientsUnknown = batch?.snapshot?.nutrition?.complete===false || batch?.snapshot?.nutrition?.fiberComplete===false || batch?.snapshot?.complete===false;
+    const nutrition = weeklyPlanner.batchNutrition(batch);
+    const ingredientsUnknown = nutrition?.complete===false || nutrition?.fiberComplete===false || !batch?.actual && batch?.snapshot?.complete===false;
     return `<article class="wp-meal-entry"><h4>${esc(titleText)}</h4><p>${esc(portions || 'Порции требуют уточнения')}</p>${batch?.cookDate!==slot.date?`<p class="wp-note">Приготовить ${esc(dayLabel(batch?.cookDate || slot.date))}, использовать часть партии.</p>`:''}
-      ${ingredientsUnknown?info('Пищевая ценность рассчитана частично.'):''}
+      ${batch?.actual?info('Пищевая ценность по фактическому составу.'):''}${ingredientsUnknown?info('Пищевая ценность рассчитана частично.'):''}
       ${reasons.length?details('Почему выбран рецепт',`<ul class="wp-plain-list">${reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>`):''}
       <div class="wp-entry-actions">${action(entry.locked?'Снять закрепление':'Закрепить','lock-entry',{slot:slot.id,entry:entry.id},{small:true,pressed:!!entry.locked,aria:`${entry.locked?'Снять закрепление':'Закрепить'} ${titleText}, ${dayLabel(slot.date)} ${MEALS[slot.meal]}`})}${replaceAction}${batch?.recipeId?action('Рецепт на партию','view-recipe',{id:batch.recipeId,batch:batch.id},{small:true,aria:`Открыть рецепт ${titleText} на партию`}):''}</div>${otherActions||batch?.recipeId?details('Другие действия',`<div class="wp-entry-actions">${otherActions}${batch?.recipeId?action('Оценить','rate-entry',{id:batch.recipeId},{small:true,aria:`Оценить ${titleText}`}):''}</div>`):''}</article>`;
   }
@@ -330,6 +364,7 @@ const weeklyPlannerUi = (() => {
     const days=totalsByDay.map(day=>`<section class="wp-section"><h3>${esc(dayLabel(day.date,true))}</h3>${(day.people||[]).map(person=>`<div class="wp-nutrition-person"><h4>${esc(person.name||memberName(person.id))}</h4>${renderMacroTotals(person.totals||person)}${person.scheduled!==undefined?info(`Заполнено ${person.filled} из ${person.scheduled} приёмов${person.partialDay?' · часть дня дома':''}`):''}${renderTargetStatus(person.targets||person.targetStatus)}</div>`).join('')}</section>`).join('');
     const summaryTotals=Array.isArray(summary.people)?summary.people:Object.values(summary.participants||{});
     return info('Итоги учитывают запланированные порции в домашнем расписании. Если часть дня проходит вне дома, полный рацион потребует отдельной сверки.')
+      + (plan.batches.some(batch=>batch.actual)?info('Для партий с записью готовки КБЖУ и пищевые волокна рассчитаны по фактическому составу и количеству приготовленных порций.'): '')
       + (summaryTotals&&Array.isArray(summaryTotals)?section('За неделю',summaryTotals.map(p=>`<div class="wp-nutrition-person"><h4>${esc(p.name||memberName(p.id))}</h4>${renderMacroTotals(p.weekly||p.totals||p)}</div>`).join('')):'')
       + (days||info('Пока нет рассчитанных дневных итогов.'));
   }
@@ -343,7 +378,8 @@ const weeklyPlannerUi = (() => {
     const dates=[...new Set(batches.map(b=>b.cookDate))];
     return info('Ингредиенты начисляются на всю партию один раз. После приготовления подтвердите фактическое количество и безопасный срок использования.')+dates.map(date=>section(dayLabel(date,true),batches.filter(b=>b.cookDate===date).map(batch=>{
       const uses=plan.slots.flatMap(slot=>slot.entries.filter(entry=>entry.batchId===batch.id).map(entry=>({slot,portions:Object.values(entry.portions||{}).reduce((a,b)=>a+b,0)})));
-      return `<article class="wp-batch"><div><h4>${esc(batch.recipeTitle)}</h4><p>${formatPortionCount(batch.servings)} порц. план · ${batch.status==='cooked'?'Приготовлено':'Запланировано'}</p>${summary.cooking?.find(c=>c.id===batch.id)?.remaining!==null&&batch.status==='cooked'?info(`Остаток сверх запланированных порций: ${fmt(summary.cooking?.find(c=>c.id===batch.id)?.remaining)}`):''}${batch.status==='cooked'?`<p>Фактические порции: ${formatPortionCount(batch.actualServings)}${batch.availableUntil?` · Использовать до ${esc(dayLabel(batch.availableUntil))}`:''}</p>`:''}<ul class="wp-plain-list">${uses.map(use=>`<li>${esc(dayLabel(use.slot.date))} · ${esc(MEALS[use.slot.meal]||use.slot.meal)} · ${formatPortionCount(use.portions)} порц.</li>`).join('')}</ul></div><div class="wp-actions">${action('Рецепт на партию','view-recipe',{id:batch.recipeId,batch:batch.id},{aria:`Открыть рецепт ${batch.recipeTitle} на партию`})}${action(batch.status==='cooked'?'Уточнить остаток':'Подтвердить готовку','batch-edit',{id:batch.id})}</div></article>`;
+      const actual = batch.actual ? details('Фактический состав и КБЖУ', `<ul class="wp-plain-list">${batch.actual.ingredients.map(i=>`<li>${esc(i.product)} · ${i.amount == null ? 'Количество не указано' : `${esc(fmt(i.amount))} ${esc(i.unit)}`}</li>`).join('')}</ul>${info('На одну фактическую порцию')}${renderMacroTotals(weeklyPlanner.batchNutrition(batch), true)}`) : '';
+      return `<article class="wp-batch"><div><h4>${esc(batch.recipeTitle)}</h4><p>${formatPortionCount(batch.servings)} порц. план · ${batch.status==='cooked'?'Приготовлено':'Запланировано'}</p>${summary.cooking?.find(c=>c.id===batch.id)?.remaining!==null&&batch.status==='cooked'?info(`Остаток сверх запланированных порций: ${fmt(summary.cooking?.find(c=>c.id===batch.id)?.remaining)}`):''}${batch.status==='cooked'?`<p>Фактические порции: ${formatPortionCount(batch.actualServings)}${batch.availableUntil?` · Использовать до ${esc(dayLabel(batch.availableUntil))}`:''}</p>`:''}${actual}<ul class="wp-plain-list">${uses.map(use=>`<li>${esc(dayLabel(use.slot.date))} · ${esc(MEALS[use.slot.meal]||use.slot.meal)} · ${formatPortionCount(use.portions)} порц.</li>`).join('')}</ul></div><div class="wp-actions">${action('Рецепт на партию','view-recipe',{id:batch.recipeId,batch:batch.id},{aria:`Открыть рецепт ${batch.recipeTitle} на партию`})}${action(batch.status==='cooked'?'Уточнить остаток':'Подтвердить готовку','batch-edit',{id:batch.id})}</div></article>`;
     }).join(''))).join('')+(batches.length?'':info('Партий готовки пока нет.'));
   }
   function shoppingRows(summary, scheduled = false) {
@@ -447,7 +483,7 @@ const weeklyPlannerUi = (() => {
       case 'skip': content=`<h3>Убрать блюдо</h3><p>${esc(batchFor(entry)?.recipeTitle)} будет удалён из этого приёма. Связанные порции и покупки пересчитаются.</p><div class="wp-actions">${action('Убрать из приёма','confirm-skip',{}, {danger:true})}${close}</div>`; break;
       case 'batch': {
         const batch=plan.batches.find(b=>b.id===editor.id);
-        content=`<h3>Подтвердить готовку</h3><p>${esc(batch.recipeTitle)}</p><form class="wp-data-form" data-form="batch"><div class="wp-grid-2"><label class="wp-field"><span>Приготовлено порций</span><input type="number" name="actualServings" required min="0" step="0.1" value="${batch.actualServings??batch.servings}"></label><label class="wp-field"><span>Использовать до</span><input type="date" name="availableUntil" min="${esc(batch.cookDate)}" value="${esc(batch.availableUntil||batch.cookDate)}" required></label></div><label class="wp-choice"><input type="checkbox" name="confirmedStorage"${batch.confirmedStorage?' checked':''} required><span>Подтверждаю срок и условия безопасного хранения</span></label><p class="wp-note">План не меняет потреблённые порции автоматически. Если фактическая партия меньше, скорректируйте расписание.</p><div class="wp-actions"><button class="btn btn-primary wp-button" type="submit">Сохранить</button>${close}</div></form>`; break;
+        content=`<h3>Подтвердить готовку</h3><p>${esc(batch.recipeTitle)}</p><form class="wp-data-form" data-form="batch"><div class="wp-grid-2"><label class="wp-field"><span>Приготовлено порций</span><input type="number" name="actualServings" required min="0" step="any" value="${batch.actualServings??batch.servings}"></label><label class="wp-field"><span>Использовать до</span><input type="date" name="availableUntil" min="${esc(batch.cookDate)}" value="${esc(batch.availableUntil||batch.cookDate)}" required></label></div><label class="wp-choice"><input type="checkbox" name="confirmedStorage"${batch.confirmedStorage?' checked':''} required><span>Подтверждаю срок и условия безопасного хранения</span></label>${batch.actual?info('При уточнении количества готовых порций пищевая ценность одной порции меню будет пересчитана по сохранённому составу.'):''}<p class="wp-note">План не меняет потреблённые порции автоматически. Если фактическая партия меньше, скорректируйте расписание.</p><div class="wp-actions"><button class="btn btn-primary wp-button" type="submit">Сохранить</button>${close}</div></form>`; break;
       }
       case 'rate': content=`<h3>Оценить блюдо</h3><form class="wp-data-form" data-form="feedback"><p>${esc(recipeTitle(editor.id))}</p><input type="hidden" name="recipeId" value="${esc(editor.id)}"><label class="wp-field"><span>Оценка</span><select name="rating">${[5,4,3,2,1].map(n=>`<option value="${n}">${n} из 5</option>`).join('')}</select></label><div class="wp-actions"><button class="btn btn-primary wp-button" type="submit">Сохранить</button>${close}</div></form>`; break;
     }
@@ -673,7 +709,8 @@ const weeklyPlannerUi = (() => {
         setView('recipes');
         openMobileDetail();
         const servings=batch?.status==='cooked'&&batch.actualServings>0?batch.actualServings:batch?.servings;
-        if(Number.isFinite(servings)&&servings>0&&typeof setRecipeScaleForServings==='function')setRecipeScaleForServings(d.id,servings);
+        const target = batch?.status === 'planned' ? weeklyPlanner.cookTarget(plan, batch) : null;
+        if(Number.isFinite(servings)&&servings>0&&typeof setRecipeScaleForServings==='function')setRecipeScaleForServings(d.id,servings,target);
       }
       return;
     }
@@ -690,5 +727,5 @@ const weeklyPlannerUi = (() => {
     if(act==='sync') {const result=await weeklyStore.sync();if(result?.conflicts?.length){notice='Выберите версии записей в конфликте.'; error=true;}else feedback(result,'Синхронизация завершена.');if(plan?.status==='approved'){plan=shared().plans.find(p=>p.id===plan.id)||plan;baseRevision=revisionOf(plan);}render();return;}
     if(act==='resolve-conflict') {const result=weeklyStore.resolveConflict(d.id,d.choice);if(result?.conflicts?.length){notice='Есть ещё конфликты для проверки.';error=false;}else feedback(result,'Конфликт разрешён.');if(plan?.status==='approved'){plan=shared().plans.find(p=>p.id===plan.id)||plan;baseRevision=revisionOf(plan);}render();return;}
   }
-  return { init, render, show, hide, start: () => start() };
+  return { init, render, show, hide, cookTargets, attachCookResult, start: () => start() };
 })();

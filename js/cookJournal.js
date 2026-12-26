@@ -1,24 +1,28 @@
 // Секундомер ведёт один активный шаг. Фоновая вкладка и заблокированный
 // экран не прерывают отсчёт. Выход из режима готовки ставит его на паузу.
-function startCookSession(recipe, factor = 1) {
+function startCookSession(recipe, factor = 1, menuTarget = null) {
   const steps = (recipe.steps || []).map(({ image, ...step }) => step);
   const scaled = factor > 0 && Number.isFinite(factor) && factor !== 1;
   const plan = scaled ? scaleRecipe(recipe, factor) : recipe;
+  const baseServings = parseServings(recipe.servings) || null;
   return {
     id: newId("cook"), since: Date.now(), spent: Array(Math.max(1, steps.length)).fill(0),
     steps, base: structuredClone(recipe.ingredients), baseYield: recipe.yieldGrams ?? null,
     ingredients: structuredClone(plan.ingredients),
-    ...(scaled ? { scaleFactor: factor, planned: structuredClone(plan.ingredients),
-      plannedServings: parseServings(recipe.servings) * factor || null,
-      baseServings: parseServings(recipe.servings) || null } : {}),
+    method: recipe.method || "raw", nutritionBasis: recipe.nutritionBasis ?? null,
+    preparedComponent: recipe.preparedComponent ? structuredClone(recipe.preparedComponent) : null,
+    nutritionReview: recipe.nutritionReview?.status ? { status: recipe.nutritionReview.status } : null,
+    baseServings, plannedServings: baseServings ? baseServings * (scaled ? factor : 1) : null,
+    ...(scaled ? { scaleFactor: factor, planned: structuredClone(plan.ingredients) } : {}),
+    ...(menuTarget ? { menuTarget: structuredClone(menuTarget) } : {}),
     used: {}
   };
 }
 
 function validCookPlan(run) {
-  if (run.scaleFactor == null) return true;
-  return Number.isFinite(run.scaleFactor) && run.scaleFactor > 0 && Array.isArray(run.planned) &&
-    [run.plannedServings, run.baseServings].every(n => n == null || Number.isFinite(n) && n > 0);
+  const positiveOrUnknown = n => n == null || Number.isFinite(n) && n > 0;
+  return [run.plannedServings, run.baseServings, run.actualServings, run.actualYieldGrams].every(positiveOrUnknown) &&
+    (run.scaleFactor == null || Number.isFinite(run.scaleFactor) && run.scaleFactor > 0 && Array.isArray(run.planned));
 }
 
 function validCookSession(run) {
@@ -104,6 +108,8 @@ function applyCookIngredient(index, ingredient) {
     if (uses.length) ingredient.cookUses = [...new Set(uses.map(s => s.text))];
     else delete ingredient.cookUses;
   }
+  // После правки состава прежний замер выхода уже нельзя считать фактическим.
+  if (!sameCookIngredients(cook.state.session.ingredients, list)) run.actualYieldGrams = null;
   if (!commitCook(state)) return false;
   // В альбомном виде список продуктов и инструкция прокручиваются отдельно.
   const body = el("cookBody");
@@ -252,10 +258,85 @@ function cookResult(state) {
     id: run.id, at: run.reviewAt, spent: run.spent, labels: run.steps.map(s => s.text),
     ingredients: run.ingredients,
     base: run.base, baseYield: run.baseYield, published: run.published,
-    ...(run.scaleFactor ? { scaleFactor: run.scaleFactor, planned: run.planned,
-      plannedServings: run.plannedServings, baseServings: run.baseServings } : {}),
+    ...(run.scaleFactor ? { scaleFactor: run.scaleFactor, planned: run.planned } : {}),
+    ...cookNutritionMetadata(run),
     ...run.feedback
   };
+}
+
+// Храним способ расчёта на момент готовки: последующее редактирование
+// рецепта не должно менять итог сохранённого состава.
+function cookNutritionMetadata(run) {
+  const keys = ["method", "nutritionBasis", "preparedComponent", "nutritionReview",
+    "plannedServings", "baseServings", "actualServings", "actualYieldGrams"];
+  return Object.fromEntries(keys.filter(key => Object.hasOwn(run, key)).map(key => [key, run[key]]));
+}
+
+function cookNutritionData(recipe, run) {
+  if (run.actualNutrition && validCookActual(run.actualNutrition)) return run.actualNutrition.total;
+  return calculateCookNutrition(recipe, run).total;
+}
+
+function cookNutritionLabel(total) {
+  const energy = total.complete && Number.isFinite(total.kcal) ? `${Math.round(total.kcal)} ккал` : "";
+  const fiber = total.fiberComplete && Number.isFinite(total.fiber) ? `волокна ${fiberText(total.fiber)} г` : "";
+  return [energy, fiber].filter(Boolean).join(" · ") || "Расчёт требует уточнения";
+}
+
+function cookNutritionTable(recipe, run, total = cookNutritionData(recipe, run), servings = total.servings ?? run.actualNutrition?.servings) {
+  const partial = !total.complete && (total.actualNutritionUsable ?? total.hasMeasuredIngredients) && !total.referenceInvalid;
+  const columns = [["Вся закладка", total], ["На порцию", total.perServing],
+    [total.yieldMeasured ? "На 100 г" : "На 100 г ≈", total.per100g]];
+  const metrics = [["kcal", "Калории, ккал"], ["protein", "Белки, г"], ["fat", "Жиры, г"],
+    ["carbs", "Углеводы, г"], ["fiber", "Волокна, г"]];
+  const value = (key, data, index) => {
+    if (!data) return "—";
+    if (key === "fiber") {
+      if (Number.isFinite(data.fiber)) return fiberText(data.fiber);
+      return data.fiberKnown > 0 ? fiberText(data.fiberKnown) + "*" : "—";
+    }
+    if (!Number.isFinite(data[key]) || !(total.complete || partial && (index !== 2 || total.yieldMeasured))) return "—";
+    const text = key === "kcal" ? String(Math.round(data[key])) : fmt(data[key]);
+    return total.complete ? text : text + "*";
+  };
+  const yieldText = total.yieldGrams > 0
+    ? `Вес блюда: ${total.yieldMeasured && !total.yieldFromBase ? "" : "≈ "}${Math.round(total.yieldGrams)} г${total.yieldFromBase ? " (по взвешенному выходу исходного рецепта)" : ""}.`
+    : "Вес блюда не определён.";
+  const coverage = !total.complete || !total.fiberComplete
+    ? "Расчёт неполный. * Учтены только продукты с известными данными." : "";
+  const servingsText = servings > 0 ? ` Расчёт на ${formatPortionCount(servings)} порц.` : " Количество порций не указано.";
+  return `<div class="cook-nutrition-table-wrap"><table class="cook-nutrition-table" aria-label="Калории, БЖУ и пищевые волокна">
+    <thead><tr><th scope="col">Показатель</th>${columns.map(([label]) => `<th scope="col">${label}</th>`).join("")}</tr></thead>
+    <tbody>${metrics.map(([key, label]) => `<tr><th scope="row">${label}</th>${columns.map(([, data], index) =>
+      `<td>${esc(value(key, data, index))}</td>`).join("")}</tr>`).join("")}</tbody>
+    </table></div><p class="hint cook-nutrition-note">${esc(yieldText + servingsText + (coverage ? " " + coverage : ""))}</p>`;
+}
+
+function cookLiveNutrition() {
+  const run = cook.state.session;
+  const total = cookNutritionData(cook.recipe, run);
+  return `<details class="cook-nutrition-live" ${cook.showNutrition ? "open" : ""}>
+    <summary>КБЖУ и волокна закладки · ${esc(cookNutritionLabel(total))}</summary>
+    ${cookNutritionTable(cook.recipe, run, total)}
+    </details>`;
+}
+
+function cookHistoryNutrition(recipe, entry) {
+  const total = cookNutritionData(recipe, entry);
+  return `<details class="cook-nutrition-history"><summary>Фактическая пищевая ценность · ${esc(cookNutritionLabel(total))}</summary>
+    ${entry.actualNutrition && validCookActual(entry.actualNutrition) ? "" :
+      '<p class="hint">Оценка по сохранённому составу и текущему справочнику. Для старых записей число порций и способ приготовления могут быть неизвестны.</p>'}
+    ${cookNutritionTable(recipe, entry, total)}
+    </details>`;
+}
+
+function cookMenuOutcomeHtml(entry) {
+  const { applied, failures } = entry.menuOutcome || {};
+  const texts = values => Array.isArray(values) ? values.filter(value => typeof value === "string") : [];
+  const done = texts(applied);
+  const errors = texts(failures);
+  return `${done.length ? `<p class="hint">Учтено в меню: ${esc(done.join(", "))}.</p>` : ""}
+    ${errors.map(message => `<p class="hint">${esc(message)}</p>`).join("")}`;
 }
 
 function startCookReview() {
@@ -276,10 +357,99 @@ function readCookFeedback() {
   };
 }
 
+function cookActualFieldDefaults(entry) {
+  const positive = n => Number.isFinite(n) && n > 0 ? n : null;
+  return {
+    actualServings: entry.actualNutrition && validCookActual(entry.actualNutrition)
+      ? entry.actualNutrition.servings : Object.hasOwn(entry, "actualServings")
+        ? positive(entry.actualServings) : Object.hasOwn(entry, "plannedServings")
+          ? positive(entry.plannedServings) : positive(parseServings(cook.recipe.servings)),
+    actualYieldGrams: positive(entry.actualYieldGrams) ?? positive(entry.actualNutrition?.yieldGrams)
+  };
+}
+
+function readCookActualFields(report = false) {
+  const controls = [[el("cookActualServings"), "actualServings"], [el("cookActualYield"), "actualYieldGrams"]];
+  const values = {};
+  for (const [field, key] of controls) {
+    const invalid = field.validity.badInput || field.value !== "" && !(Number.isFinite(field.valueAsNumber) && field.valueAsNumber > 0);
+    field.setCustomValidity(invalid ? "Укажите положительное число или оставьте поле пустым." : "");
+    if (invalid) {
+      if (report) field.reportValidity();
+      return null;
+    }
+    values[key] = field.value === "" ? null : field.valueAsNumber;
+  }
+  return values;
+}
+
+function changedCookActualFields(entry, fields) {
+  const defaults = cookActualFieldDefaults(entry);
+  return Object.keys(defaults).some(key => defaults[key] !== fields[key]);
+}
+
+function cookResultSnapshot(recipe, entry, fields) {
+  if (entry.actualNutrition && validCookActual(entry.actualNutrition)) {
+    if (!changedCookActualFields(entry, fields)) return entry.actualNutrition;
+    return reportionCookActual(entry.actualNutrition, fields.actualServings, fields.actualYieldGrams);
+  }
+  return cookActualSnapshot(recipe, { ...entry, ...fields });
+}
+
+function renderCookActualResult(entry) {
+  const fields = cookActualFieldDefaults(entry);
+  const snapshot = cookResultSnapshot(cook.recipe, entry, fields);
+  return `<section class="cook-actual-result"><h3>Фактическая пищевая ценность</h3>
+    <div class="cook-actual-fields">
+      <label>Получилось порций<input type="number" inputmode="decimal" step="any" min="0" id="cookActualServings"
+        value="${esc(fields.actualServings ?? "")}" aria-describedby="cookActualHelp" placeholder="Не указано"></label>
+      <label>Вес готового блюда, г<input type="number" inputmode="decimal" step="any" min="0" id="cookActualYield"
+        value="${esc(fields.actualYieldGrams ?? "")}" aria-describedby="cookActualHelp" placeholder="Не взвешивали"></label>
+    </div><p class="hint" id="cookActualHelp">Уточните число порций. Если вес не измеряли, расчёт на 100 г будет приблизительным.</p>
+    ${cook.editingResult && !entry.actualNutrition ? '<p class="hint">Для старой записи расчёт оценочный: по сохранённому составу и текущему справочнику.</p>' : ""}
+    <div id="cookActualNutrition">${cookNutritionTable(cook.recipe, entry, snapshot.total, snapshot.servings)}</div>
+    </section>`;
+}
+
+function updateCookActualPreview(fields) {
+  const container = el("cookActualNutrition");
+  if (!container) return;
+  if (!fields) {
+    container.innerHTML = '<p class="hint">Исправьте количество порций или вес блюда.</p>';
+    return;
+  }
+  const snapshot = cookResultSnapshot(cook.recipe, cook.review, fields);
+  container.innerHTML = cookNutritionTable(cook.recipe, cook.review, snapshot.total, snapshot.servings);
+}
+
+function renderCookMenuTargets(entry) {
+  const run = cook.editingResult ? entry : cook.state.session;
+  cook.menuOptions = cookMenuTargetOptions(cook.recipe, run).map(option => ({ ...option, target: structuredClone(option.target) }));
+  const remembered = !cook.editingResult && Array.isArray(run.menuTargets) ? run.menuTargets : null;
+  const selected = option => !cook.editingResult && (remembered
+    ? remembered.some(target => JSON.stringify(target) === JSON.stringify(option.target)) : option.selected);
+  if (!cook.menuOptions.length) return '<p class="hint">В меню нет подходящего блюда или партии. Сначала добавьте рецепт в меню, затем откройте результат в дневнике.</p>';
+  return `<fieldset class="cook-actual-targets"><legend>Учесть фактический состав в меню</legend>
+    ${cook.menuOptions.map((option, index) => `<label class="checkbox-label">
+      <input type="checkbox" data-cook-menu="${index}"${selected(option) ? " checked" : ""}><span>${esc(option.label)}</span>
+      </label>`).join("")}
+    <p class="hint">Обновится расчёт выбранных блюд и партий. Личные оценки и заметки останутся в дневнике.</p>
+    </fieldset>`;
+}
+
+function readCookMenuTargets() {
+  return [...el("cookBody").querySelectorAll("[data-cook-menu]:checked")]
+    .map(field => cook.menuOptions?.[Number(field.dataset.cookMenu)]?.target).filter(Boolean);
+}
+
 function resumeFromReview() {
+  const fields = readCookActualFields(true);
+  if (!fields) return;
   const state = structuredClone(cook.state);
   const run = state.session;
   run.feedback = readCookFeedback();
+  Object.assign(run, fields);
+  run.menuTargets = readCookMenuTargets();
   if (run.resumeAfterReview) run.since = Date.now();
   delete run.reviewAt;
   if (!commitCook(state)) return;
@@ -291,6 +461,14 @@ function resumeFromReview() {
 function saveCookResult() {
   const id = cook.recipe.id;
   const entry = { ...cook.review, ...readCookFeedback() };
+  const fields = readCookActualFields(true);
+  if (!fields) return false;
+  const targets = readCookMenuTargets();
+  const changedActual = changedCookActualFields(cook.review, fields);
+  if (!cook.editingResult || changedActual || targets.length && !entry.actualNutrition) {
+    Object.assign(entry, fields);
+    entry.actualNutrition = cookResultSnapshot(cook.recipe, cook.review, fields);
+  }
   delete entry.published;
   const log = cookLog(id);
   const idx = log.findIndex(r => r.id === entry.id);
@@ -303,14 +481,38 @@ function saveCookResult() {
   else log.unshift(entry);
   const extra = { [cookLogKey(id)]: JSON.stringify(log) };
   // Правка старой оценки не вмешивается в незавершённую готовку.
+  let saved;
   if (cook.editingResult) {
-    try { writeStorageBatch(extra); return true; }
+    try { writeStorageBatch(extra); saved = true; }
     catch {
       alert("Не удалось сохранить оценку. Освободите место в браузере и попробуйте ещё раз.");
       return false;
     }
+  } else saved = saveCookState(id, { finished: true }, extra);
+  if (!saved) return false;
+  if (targets.length) applyCookMenuTargets(entry, targets);
+  return true;
+}
+
+function applyCookMenuTargets(entry, targets) {
+  let result;
+  try { result = applyCookActualToMenus(cook.recipe, entry, targets); }
+  catch { result = null; }
+  if (!result) result = { applied: [], failures: ["Не удалось обновить меню. Повторите из дневника готовки."] };
+  const texts = values => Array.isArray(values) ? values.filter(value => typeof value === "string" && value.trim()) : [];
+  const outcome = { applied: texts(result?.applied), failures: texts(result?.failures) };
+  cook.menuNotice = ["Результат сохранён в дневнике готовки.",
+    outcome.applied.length ? "Учтено: " + outcome.applied.join(", ") + "." : "",
+    ...outcome.failures].filter(Boolean).join(" ");
+  const log = cookLog(cook.recipe.id);
+  const saved = log.find(item => item.id === entry.id);
+  if (saved && JSON.stringify(saved) === JSON.stringify(entry)) {
+    // Связь с меню — дополнительный статус. Даже при нехватке места
+    // сохранённая запись и отдельно обновлённые блюда не теряются.
+    const updated = log.map(item => item.id === entry.id ? { ...item, menuOutcome: outcome } : item);
+    try { writeStorageBatch({ [cookLogKey(cook.recipe.id)]: JSON.stringify(updated) }); } catch {}
   }
-  return saveCookState(id, { finished: true }, extra);
+  if (outcome.failures.length) alert(cook.menuNotice + "\nПовторить обновление можно в дневнике готовки.");
 }
 
 function cookTimeDetails(entry) {
@@ -334,6 +536,8 @@ function renderCookResult() {
     ${entry.scaleFactor ? `<p class="hint">${esc(cookPlanLabel(entry))}</p>` : ""}
     <div class="cook-report">Время готовки <strong>${cookDuration(totalCookTime(entry))}</strong></div>
     ${cookTimeDetails(entry)}
+    ${renderCookActualResult(entry)}
+    ${renderCookMenuTargets(entry)}
     ${cookChangePanel(entry)}
     ${cookScore("taste", "Вкус", "Не понравилось", "Очень вкусно", entry.taste)}
     ${cookScore("juice", "Сочность", "Суховато", "Очень сочно", entry.juice)}
@@ -522,6 +726,9 @@ function renderCookHistory(recipe) {
         ${typeof cookPhotos === "undefined" ? "" : `<details class="cook-photo"><summary>Фото результата</summary></details>`}
         ${cookTimeDetails(entry)}
         ${entry.scaleFactor ? `<p class="hint">${esc(cookPlanLabel(entry))}</p>` : ""}
+        ${cookHistoryNutrition(recipe, entry)}
+        ${cookMenuOutcomeHtml(entry)}
+        <button type="button" class="cook-link" data-apply-menu="${esc(entry.id)}">${entry.menuOutcome?.failures?.length ? "Повторить обновление меню" : "Учесть в меню"}</button>
         ${cookChangesHtml(ingredientChanges(entry.planned || entry.base, entry.ingredients))}
         <details><summary>Состав этой готовки</summary>${cookIngredientsHtml(entry.ingredients, recipe)}
           ${cookVersionLink(recipe, entry, "result")}</details>
@@ -543,8 +750,8 @@ function renderCookHistory(recipe) {
       renderRecipesView();
       return;
     }
-    const { rate, result, version, repeat = button.dataset.compareRepeat } = button.dataset;
-    const item = version ? versions.find(v => v.id === version) : results.find(r => r.id === (result || rate || repeat));
+    const { rate, result, version, applyMenu, repeat = button.dataset.compareRepeat } = button.dataset;
+    const item = version ? versions.find(v => v.id === version) : results.find(r => r.id === (result || rate || repeat || applyMenu));
     if (!item) return;
     if (repeat) {
       const current = readJson(STORAGE_KEYS.recipes, recipes).find(r => r.id === recipe.id);
@@ -557,7 +764,15 @@ function renderCookHistory(recipe) {
       }
       return openCookMode(recipe, null, item);
     }
-    if (rate) return openCookMode(recipe, item);
+    if (rate || applyMenu) {
+      openCookMode(recipe, item);
+      if (applyMenu) requestAnimationFrame(() => {
+        const panel = el("cookBody").querySelector(".cook-actual-targets");
+        panel?.scrollIntoView({ block: "start" });
+        panel?.querySelector("input")?.focus({ preventScroll: true });
+      });
+      return;
+    }
     const ingredients = result ? cookIngredientsForBook(item, recipe) : item.ingredients;
     const scaled = Boolean(result && item.scaleFactor);
     if (!ingredients || !makeCookVersion(recipe, ingredients, scaled ? null : item.yieldGrams, scaled)) return;
@@ -578,10 +793,21 @@ function initCookJournal() {
     if (recipe) renderCookHistory(recipe);
   });
   // При перезагрузке страницы с незаконченной оценкой вернём и введённый текст.
-  el("cookBody").addEventListener("input", () => {
-    if (!cook?.review || cook.editingResult) return;
+  el("cookBody").addEventListener("input", event => {
+    if (!cook?.review) return;
+    const field = event.target;
+    if (field.matches("[data-cook-menu]:checked") && cook.menuOptions?.[field.dataset.cookMenu]?.target.kind === "week") {
+      for (const other of el("cookBody").querySelectorAll("[data-cook-menu]:checked")) {
+        if (other !== field && cook.menuOptions?.[other.dataset.cookMenu]?.target.kind === "week") other.checked = false;
+      }
+    }
+    const fields = readCookActualFields();
+    if (field.matches("#cookActualServings,#cookActualYield")) updateCookActualPreview(fields);
+    if (cook.editingResult) return;
     const state = structuredClone(cook.state);
     state.session.feedback = readCookFeedback();
+    if (fields) Object.assign(state.session, fields);
+    state.session.menuTargets = readCookMenuTargets();
     commitCook(state);
   });
 }
@@ -600,15 +826,29 @@ function initCookBackup() {
 
   // При повторе состав из дневника можно по отдельной команде сделать
   // основным. Проверяем его так же, как историческую версию в самой книге.
-  function validEntry(entry) {
+  function validEntry(entry, recipeId) {
     const text = s => typeof s === "string";
     const score = n => n == null || (Number.isInteger(n) && n >= 1 && n <= 5);
+    const component = entry.preparedComponent;
+    const outcome = entry.menuOutcome;
     if (!Number.isSafeInteger(entry.at) || !Number.isFinite(new Date(entry.at).getTime()) ||
         !score(entry.taste) || !score(entry.juice) || !text(entry.note) ||
         !bookList(entry.labels, text) ||
         !bookList(entry.spent, n => Number.isSafeInteger(n) && n >= 0) ||
         entry.spent.length !== Math.max(1, entry.labels.length) ||
-        !validCookPlan(entry)) return false;
+        !validCookPlan(entry) ||
+        (entry.method != null && !text(entry.method)) ||
+        (entry.nutritionBasis != null && !text(entry.nutritionBasis)) ||
+        (entry.nutritionReview != null && (!bookObject(entry.nutritionReview) || !text(entry.nutritionReview.status))) ||
+        (component != null && (!bookObject(component) || !text(component.product) ||
+          !bookList(component.products, text) ||
+          !bookList(component.amounts, item => bookObject(item) && Number.isFinite(item.amount) && item.amount > 0 && text(item.unit)) ||
+          component.amounts.length !== component.products.length ||
+          !Number.isInteger(component.anchorIndex) || component.anchorIndex < 0 || component.anchorIndex >= component.products.length ||
+          !Number.isFinite(component.yieldFactor) || component.yieldFactor <= 0 || !text(component.remainingMethod))) ||
+        (Object.hasOwn(entry, "actualNutrition") && (!validCookActual(entry.actualNutrition) ||
+          entry.actualNutrition.cookId !== entry.id || entry.actualNutrition.recipeId !== recipeId)) ||
+        (outcome != null && (!bookObject(outcome) || !bookList(outcome.applied, text) || !bookList(outcome.failures, text)))) return false;
     const at = new Date(entry.at).toISOString();
     return validIngredientHistory({ ingredientVersionId: "result", ingredientVersions: [
       { id: "base", at, ingredients: entry.base, yieldGrams: entry.baseYield },
@@ -624,14 +864,26 @@ function initCookBackup() {
       stepAmounts: stepAmounts?.map(({ stepId, amount }) => ({ stepId, amount })) };
   }
 
-  function cleanLog(log) {
-    if (!bookRows(log, validEntry)) throw new Error("Повреждён дневник");
-    return log.map(({ id, at, spent, labels, ingredients, base, baseYield, taste, juice, note,
-      scaleFactor, planned, baseServings, plannedServings }) =>
-      ({ id, at, spent, labels, ingredients: ingredients.map(cleanIngredient),
+  function cleanLog(log, recipeId) {
+    if (!bookRows(log, entry => validEntry(entry, recipeId))) throw new Error("Повреждён дневник");
+    return log.map(entry => {
+      const { id, at, spent, labels, ingredients, base, baseYield, taste, juice, note, scaleFactor, planned } = entry;
+      const metadata = cookNutritionMetadata(entry);
+      if (metadata.preparedComponent) {
+        const { product, products, amounts, anchorIndex, yieldFactor, remainingMethod } = metadata.preparedComponent;
+        metadata.preparedComponent = { product, products, amounts: amounts.map(({ amount, unit }) => ({ amount, unit })),
+          anchorIndex, yieldFactor, remainingMethod };
+      }
+      if (metadata.nutritionReview) metadata.nutritionReview = { status: metadata.nutritionReview.status };
+      const outcome = entry.menuOutcome;
+      return { id, at, spent, labels, ingredients: ingredients.map(cleanIngredient),
         base: base.map(cleanIngredient), baseYield, taste, juice, note,
-        ...(scaleFactor ? { scaleFactor, planned: planned.map(cleanIngredient),
-          baseServings, plannedServings } : {}) }));
+        ...(scaleFactor ? { scaleFactor, planned: planned.map(cleanIngredient) } : {}),
+        ...metadata,
+        ...(entry.actualNutrition ? { actualNutrition: publicCookActual(entry.actualNutrition) } : {}),
+        ...(outcome ? { menuOutcome: { applied: outcome.applied, failures: outcome.failures } } : {})
+      };
+    });
   }
 
   // В старой книге могло сохраниться «1/2» в самом количестве. Только
@@ -659,7 +911,7 @@ function initCookBackup() {
       if (!key?.startsWith(prefix)) continue;
       const ids = JSON.parse(key.slice(prefix.length));
       if (!Array.isArray(ids) || ids[0] !== owner || !bookId(ids[1]) || key !== cookLogKey(ids[1], owner)) continue;
-      const entries = cleanLog(JSON.parse(localStorage.getItem(key)).map(localEntry));
+      const entries = cleanLog(JSON.parse(localStorage.getItem(key)).map(localEntry), ids[1]);
       if (entries.length) logs.push({ id: ids[1], entries });
     }
     return { format, version: 1, owner, logs };
@@ -688,13 +940,13 @@ function initCookBackup() {
     let added = 0, repeated = 0, missing = 0;
     if (!bookRows(logs)) throw new Error("Неизвестный список рецептов");
     for (const { id, entries } of logs) {
-      const rows = cleanLog(entries);
+      const rows = cleanLog(entries, id);
       if (!existing.has(id)) { missing += rows.length; continue; }
       const key = cookLogKey(id, owner);
       const raw = localStorage.getItem(key);
       before.set(key, raw);
       const saved = raw === null ? [] : JSON.parse(raw);
-      if (!bookRows(saved, entry => validEntry(localEntry(entry)))) throw new Error("Повреждён местный дневник");
+      if (!bookRows(saved, entry => validEntry(localEntry(entry), id))) throw new Error("Повреждён местный дневник");
       const seen = new Set(saved.map(entry => entry.id));
       const fresh = rows.filter(entry => !seen.has(entry.id));
       repeated += rows.length - fresh.length;

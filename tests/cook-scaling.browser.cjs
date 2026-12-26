@@ -194,11 +194,92 @@ async function allocatedScenario(browser) {
   } finally { await page.close(); }
 }
 
+async function actualNutritionScenario(browser) {
+  const { page, errors } = await openLocalPage(browser, 390, 844);
+  try {
+    await selectRecipe(page, codId);
+    await setCod(page, 400);
+    await page.locator('#cookBtn').click();
+    await tab(page, 'ings');
+    await page.locator('.cook-nutrition-live > summary').click();
+    const liveSummary = page.locator('.cook-nutrition-live > summary');
+    const before = await liveSummary.innerText();
+    const edit = async (index, grams) => {
+      await page.locator(`[data-cook=edit][data-index="${index}"]`).click();
+      await page.fill('#cookIngredientAmount', String(grams));
+      await page.locator('#cookIngredientEditor button[type=submit]').click();
+      await page.locator('#cookIngredientEditor').waitFor({ state: 'detached' });
+    };
+    await edit(0, 450);
+    await edit(1, 25);
+    await edit(3, 60);
+    assert.notEqual(await liveSummary.innerText(), before);
+    assert.equal(await page.locator('.cook-nutrition-live').evaluate(node => node.open), true);
+    const expected = await page.evaluate(id => {
+      const recipe = recipes.find(item => item.id === id);
+      return calcRecipe({ ...recipe, ingredients: cook.state.session.ingredients, servings: 2, yieldGrams: 650 }).total;
+    }, codId);
+    assert.equal(expected.complete, true);
+    assert.equal(expected.fiberComplete, true);
+    const remaining = await page.evaluate(() => cook.recipe.steps.length - cook.step);
+    for (let i = 0; i < remaining; i++) await act(page, 'next');
+    await page.fill('#cookActualServings', '');
+    assert.match(await page.locator('#cookActualNutrition').innerText(), /Количество порций не указано/);
+    await page.fill('#cookActualYield', '640');
+    await page.locator('[data-cook="back-to-cook"]').click();
+    await tab(page, 'ings');
+    await edit(1, 26);
+    await edit(1, 25);
+    await act(page, 'next');
+    assert.equal(await page.inputValue('#cookActualServings'), '');
+    assert.equal(await page.inputValue('#cookActualYield'), '', 'прежний замер выхода недействителен после правки состава');
+    await page.fill('#cookActualServings', '2');
+    await page.fill('#cookActualYield', '650');
+    await page.fill('#cookNote', 'Фактическая порция');
+    assert.match(await page.locator('#cookActualNutrition').innerText(), /650 г/);
+    await page.locator('[data-cook="save-result"]').click();
+    await closeDone(page);
+    const saved = await page.evaluate(id => cookLog(id)[0], codId);
+    assert.deepEqual(saved.ingredients.slice(0, 4).map(item => item.amount), [450, 25, 3, 60]);
+    assert.equal(saved.actualNutrition.servings, 2);
+    assert.equal(saved.actualNutrition.yieldGrams, 650);
+    assert.equal(saved.actualNutrition.total.yieldMeasured, true);
+    for (const key of ['kcal', 'protein', 'fat', 'carbs', 'fiber']) {
+      assert.equal(saved.actualNutrition.total[key], expected[key]);
+      assert.equal(saved.actualNutrition.total.perServing[key], expected.perServing[key]);
+      assert.equal(saved.actualNutrition.total.per100g[key], expected.per100g[key]);
+    }
+    // Позднее изменение справочника не подменяет фактические данные готовки.
+    await page.evaluate(() => { findProduct('Петрушка').fiber = 100; });
+    await page.locator('.cook-log > summary').click();
+    await page.locator('.cook-log .cook-entry > summary').first().click();
+    await page.locator('.cook-nutrition-history > summary').click();
+    assert.match(await page.locator('.cook-nutrition-history').innerText(), /650 г/);
+    await page.locator('[data-rate]').first().click();
+    await page.fill('#cookNote', 'Уточнили количество порций');
+    await page.fill('#cookActualServings', '4');
+    await page.fill('#cookActualYield', '600');
+    await page.locator('[data-cook="save-result"]').click();
+    await closeDone(page);
+    const corrected = await page.evaluate(id => cookLog(id)[0], codId);
+    assert.equal(corrected.actualNutrition.servings, 4);
+    assert.equal(corrected.actualNutrition.yieldGrams, 600);
+    for (const key of ['kcal', 'protein', 'fat', 'carbs', 'fiber']) {
+      assert.equal(corrected.actualNutrition.total[key], saved.actualNutrition.total[key]);
+      assert.equal(corrected.actualNutrition.total.perServing[key], saved.actualNutrition.total[key] / 4);
+      assert.equal(corrected.actualNutrition.total.per100g[key], saved.actualNutrition.total[key] / 600 * 100);
+    }
+    assert.deepEqual(errors, []);
+    console.log('OK', engine, 'фактический состав, КБЖУ и волокна, выход, порции, исторический снимок');
+  } finally { await page.close(); }
+}
+
 (async () => {
   const browser = await playwright[engine].launch();
   try {
     await codScenario(browser, 1280, 800);
     await codScenario(browser, 390, 844);
     await allocatedScenario(browser);
+    await actualNutritionScenario(browser);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

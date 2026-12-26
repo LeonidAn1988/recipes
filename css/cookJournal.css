@@ -78,6 +78,36 @@
 .cook-durations li { padding-block: .55rem; }
 .cook-durations li div, .cook-composition li { display: flex; justify-content: space-between; gap: 1rem; }
 .cook-durations b, .cook-composition b { flex-shrink: 0; max-width: 45%; text-align: right; }
+.cook-nutrition-live, .cook-nutrition-history { margin-block: .8rem; border-top: 1px solid var(--border); }
+.cook-nutrition-table-wrap { overflow-x: auto; min-width: 0; }
+.cook-nutrition-table { width: 100%; border-collapse: collapse; line-height: 1.35; font-size: .95rem; font-variant-numeric: tabular-nums; }
+.cook-nutrition-table th, .cook-nutrition-table td {
+  padding: .6rem .5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  vertical-align: top;
+}
+.cook-nutrition-table th { font-weight: 600; }
+.cook-nutrition-table th:first-child { text-align: left; }
+.cook-actual-result { padding-block: .85rem; border-bottom: 1px solid var(--border); }
+.cook-actual-result h3 { margin: 0 0 .75rem; font-size: 1.15rem; }
+.cook-actual-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.cook-actual-fields label { display: grid; gap: .35rem; min-width: 0; font-weight: 600; }
+.cook-actual-fields input {
+  width: 100%;
+  min-height: 44px;
+  padding: .55rem .65rem;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: max(16px, 1rem);
+}
+.cook-actual-targets { min-width: 0; border: 0; border-bottom: 1px solid var(--border); margin: .85rem 0 0; padding: 0 0 .85rem; }
+.cook-actual-targets legend { font-weight: 600; font-size: 1.15rem; padding: 0; }
+.cook-actual-targets .checkbox-label { min-height: 44px; padding-block: .4rem; gap: .6rem; color: var(--text); font-size: 1rem; }
+.cook-actual-targets input { flex: 0 0 auto; width: 1.35rem; height: 1.35rem; accent-color: var(--accent); }
 .cook-result > .cook-durations, .cook-changes { border-bottom: 1px solid var(--border); }
 .cook-changes { padding-block: .85rem; }
 .cook-changes h3 { font-size: 1.15rem; margin-bottom: .45rem; }

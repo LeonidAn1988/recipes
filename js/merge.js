@@ -70,6 +70,35 @@ function mgMergeRecipe(a, b) {
   return { ...winner, ingredientVersionId: id, ingredientVersions: versions };
 }
 
+// Количество запланированных порций и фактическую готовку можно уточнить
+// с разных устройств. Новая строка после удаления имеет иной entryId.
+function mgMergeMenuItem(a, b) {
+  const newer = (left, right, time) => time(left) > time(right) ? left
+    : time(right) > time(left) ? right
+    : JSON.stringify(left) >= JSON.stringify(right) ? left : right;
+  const byTime = item => String(item.updatedAt || "");
+  const base = newer(a, b, byTime);
+  if ((a.entryId || null) !== (b.entryId || null)) {
+    if (a.entryCreatedAt && b.entryCreatedAt && a.entryCreatedAt !== b.entryCreatedAt) {
+      return newer(a, b, item => item.entryCreatedAt);
+    }
+    return base;
+  }
+  if (!a.servingsUpdatedAt && !b.servingsUpdatedAt && !a.actualUpdatedAt &&
+      !b.actualUpdatedAt && !a.actual && !b.actual) return base;
+  const servingsTime = item => item.servingsUpdatedAt || byTime(item);
+  const actualTime = item => item.actualUpdatedAt || (item.actual ? byTime(item) : "");
+  const servings = newer(a, b, servingsTime);
+  const actual = newer(a, b, actualTime);
+  const result = { ...base, servings: servings.servings };
+  if (servingsTime(servings)) result.servingsUpdatedAt = servingsTime(servings);
+  if (actualTime(actual)) result.actualUpdatedAt = actualTime(actual);
+  else delete result.actualUpdatedAt;
+  if (actual.actual) result.actual = actual.actual;
+  else delete result.actual;
+  return result;
+}
+
 // В старых книгах отметки и заметки хранятся без дат. Удаление
 // уступает только явной более поздней правке этой же записи.
 function mgSectionItems(local, remote, tomb, deletedRecipes) {
@@ -119,10 +148,11 @@ function mergeBooks(localData, remoteData) {
   }
   // Меню и продукты повторно используют тот же ключ после удаления.
   // Старая метка другого устройства не должна отменить новое добавление.
+  // Правка порций или готовки в удалённой строке не считается добавлением.
   for (const side of [L, R]) {
     for (const item of side[MERGE_KEYS.menu] || []) {
       const key = "menu:" + item.recipeId;
-      if (tomb[key] && item.updatedAt > tomb[key]) delete tomb[key];
+      if (tomb[key] && (item.entryCreatedAt || item.updatedAt) > tomb[key]) delete tomb[key];
     }
     for (const product of side[MERGE_KEYS.products] || []) {
       const key = "product:" + product.name;
@@ -143,8 +173,8 @@ function mergeBooks(localData, remoteData) {
   }
   out[MERGE_KEYS.products] = mgMergeList(L[MERGE_KEYS.products], R[MERGE_KEYS.products], x => "product:" + x.name, dead);
   out[MERGE_KEYS.seeded] = mgUnion(L[MERGE_KEYS.seeded], R[MERGE_KEYS.seeded]);
-  // У блюда с двух устройств берём более свежую правку порций.
-  out[MERGE_KEYS.menu] = mgMergeList(L[MERGE_KEYS.menu], R[MERGE_KEYS.menu], x => "menu:" + x.recipeId, dead)
+  // У блюда с двух устройств независимо сохраняем свежие порции и готовку.
+  out[MERGE_KEYS.menu] = mgMergeList(L[MERGE_KEYS.menu], R[MERGE_KEYS.menu], x => "menu:" + x.recipeId, dead, mgMergeMenuItem)
     .filter(x => !dead.has(x.recipeId));
 
   const lt = L[MERGE_KEYS.tinctures] || {};

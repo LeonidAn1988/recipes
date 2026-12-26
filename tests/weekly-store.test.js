@@ -5,6 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 const source = fs.readFileSync(path.join(__dirname, '../js/weeklyPlannerStore.js'), 'utf8');
+const cookingSource = ['products', 'recipes', 'store', 'nutrition', 'weeklyPlanner'].map(name =>
+  fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8')).join('\n');
 const json = value => JSON.parse(JSON.stringify(value));
 const iso = '2026-12-25T10:00:00.000Z';
 const date = '2026-12-28';
@@ -44,7 +46,7 @@ function cloud({ weakEtag = false } = {}) {
   };
   return g;
 }
-function device(g) {
+function device(g, withCooking = false) {
   const values = new Map();
   let fail = null;
   const context = vm.createContext({
@@ -54,13 +56,77 @@ function device(g) {
       removeItem: key => values.delete(key)
     }, setTimeout() { return 1; }, clearTimeout() {}, fetch: g ? g.fetch : () => { throw Error('network denied'); }
   });
-  vm.runInContext(source + '\nthis.store = weeklyStore;', context);
-  return { store: context.store, values, failAt: key => { fail = key; }, connect() {
+  vm.runInContext((withCooking ? cookingSource + '\n' : '') + source + '\nthis.store = weeklyStore;' +
+    (withCooking ? '\nthis.engine = weeklyPlanner; this.actual = cookActualSnapshot;' : ''), context);
+  return { store: context.store, engine: context.engine, actual: context.actual, values, failAt: key => { fail = key; }, connect() {
     values.set('recipes.sync.token', 'SYNTHETIC'); values.set('recipes.sync.gistId', 'family-test');
     assert.equal(context.store.setSyncEnabled(true).ok, true);
   } };
 }
 function successful(value) { assert.equal(value.ok, true, value.error || JSON.stringify(value)); }
+
+test('фактическая готовка сохраняется адресно в черновике и утверждённой неделе, экспорт сохраняет состав и расчёт', () => {
+  const { store, engine, actual, values, failAt } = device(null, true);
+  const original = { id: 'recipe', title: 'Рецепт', servings: 2, ingredients: [{ product: 'Яблоко', amount: 200, unit: 'г' }] };
+  const cooked = actual(original, { id: 'cook', actualServings: 3, ingredients: [{ product: 'Морковь', amount: 280, unit: 'г' }] });
+  cooked.note = 'PRIVATE-COOK-NOTE';
+  const first = plan('week'), other = plan('other');
+  const draft = plan('draft');
+  draft.status = 'draft';
+  successful(store.savePlan(first));
+  successful(store.savePlan(other));
+  successful(store.savePrivate({ answers: { medical: 'PRIVATE-ANSWER' }, draft }));
+  const draftTarget = engine.cookTarget(draft, draft.batches[0]);
+  const target = engine.cookTarget(first, first.batches[0]);
+  const before = values.get(store.keys.shared);
+  failAt(store.keys.shared);
+  assert.equal(store.attachCookResult(target, cooked).ok, false);
+  assert.equal(values.get(store.keys.shared), before);
+  failAt(null);
+  successful(store.attachCookResult(draftTarget, cooked));
+  assert.equal(store.getPrivate().draft.batches[0].actual.cookId, 'cook');
+  assert.equal(store.getPrivate().answers.medical, 'PRIVATE-ANSWER');
+  assert.equal(store.getState().plans[0].batches[0].actual, undefined);
+  successful(store.attachCookResult(target, cooked));
+  assert.equal(store.getState().activeId, 'other');
+  assert.equal(store.getState().plans[1].batches[0].actual, undefined);
+  assert.equal(store.getState().plans[0].batches[0].actual.cookId, 'cook');
+  assert.equal(store.getState().plans[0].batches[0].actual.note, undefined);
+  assert.equal(store.attachCookResult(target, cooked).unchanged, true);
+  const portable = store.exportData();
+  assert.equal(portable.shared.plans[0].batches[0].actual.total.fiber, cooked.total.fiber);
+  assert.equal(JSON.stringify(portable).includes('PRIVATE-COOK-NOTE'), false);
+  assert.equal(JSON.stringify(portable).includes('PRIVATE-ANSWER'), false);
+  const otherDevice = device(null, true);
+  successful(otherDevice.store.importData(portable));
+  assert.equal(otherDevice.store.getState().plans[0].batches[0].actual.total.fiber, cooked.total.fiber);
+  assert.equal(otherDevice.store.getPrivate().draft, null);
+});
+
+test('две разные фактические готовки одной партии требуют выбора целого снимка', () => {
+  const { store, engine, actual } = device(null, true);
+  const original = { id: 'recipe', title: 'Рецепт', servings: 2, ingredients: [{ product: 'Яблоко', amount: 200, unit: 'г' }] };
+  const first = plan();
+  successful(store.savePlan(first));
+  const target = engine.cookTarget(first, first.batches[0]);
+  const cookedA = actual(original, { id: 'cook-a', actualServings: 3, ingredients: [{ product: 'Морковь', amount: 280, unit: 'г' }] });
+  const cookedB = actual(original, { id: 'cook-b', actualServings: 5, ingredients: [{ product: 'Яблоко', amount: 440, unit: 'г' }] });
+  successful(store.attachCookResult(target, cookedA));
+  const remote = device(null, true);
+  successful(remote.store.savePlan(first));
+  successful(remote.store.attachCookResult(target, cookedB));
+  const result = store.importData(remote.store.exportData());
+  assert.equal(result.ok, false);
+  const batchConflict = result.conflicts.find(conflict => conflict.path.includes('batches'));
+  assert.ok(batchConflict);
+  assert.equal(batchConflict.local.actual.cookId, 'cook-a');
+  assert.equal(batchConflict.remote.actual.cookId, 'cook-b');
+  successful(store.resolveConflict(batchConflict.id, 'remote'));
+  const saved = store.getState().plans[0].batches[0];
+  assert.equal(saved.actual.cookId, 'cook-b');
+  assert.equal(saved.actualServings, 5);
+  assert.equal(saved.actual.total.fiber, cookedB.total.fiber);
+});
 
 test('локальные разделы, неизменность старой книги, экспорт без медицинских данных и откат', () => {
   const { store, values, failAt } = device();

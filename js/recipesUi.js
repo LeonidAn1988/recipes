@@ -461,6 +461,7 @@ function renderRecipeList() {
     li.setAttribute("role", "button");
     li.dataset.recipeId = recipe.id;
     const open = () => {
+      clearCookMenuTarget();
       selectedId = recipe.id;
       const previous = listEl.querySelector(".selected");
       previous?.classList.remove("selected");

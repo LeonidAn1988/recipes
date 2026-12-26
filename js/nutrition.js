@@ -583,6 +583,197 @@ function calcRecipe(recipe) {
   return { rows, total };
 }
 
+// Фактическая готовка имеет собственные количества и выход. Для старых
+// записей без метаданных доступны сохранённый состав и текущий рецепт.
+function calculateCookNutrition(recipe, run) {
+  const positive = value => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null;
+  const factor = positive(run.scaleFactor) || 1;
+  const planned = Object.hasOwn(run, "plannedServings") ? positive(run.plannedServings)
+    : (positive(run.baseServings || parseServings(recipe.servings)) || 0) * factor;
+  const servings = Object.hasOwn(run, "actualServings") ? positive(run.actualServings) || 0 : planned || 0;
+  const original = run.planned || run.base || recipe.ingredients || [];
+  const composition = ingredients => ingredients.map(item => [
+    item.product, item.amount == null ? null : Number(item.amount), item.unit, item.waste ?? null
+  ]);
+  const same = JSON.stringify(composition(run.ingredients || [])) === JSON.stringify(composition(original));
+  const explicitYield = positive(run.actualYieldGrams);
+  const originalYield = same ? positive(Object.hasOwn(run, "baseYield") ? run.baseYield : recipe.yieldGrams) : null;
+  const inferredYield = !explicitYield && originalYield ? originalYield * factor : null;
+  const metadata = {};
+  for (const key of ["method", "nutritionBasis", "preparedComponent", "nutritionReview"]) {
+    if (Object.hasOwn(run, key)) metadata[key] = run[key];
+  }
+  const actualRecipe = {
+    ...recipe,
+    ...metadata,
+    ingredients: run.ingredients || [],
+    steps: Array.isArray(run.steps) ? run.steps : Array.isArray(run.labels)
+      ? run.labels.map(text => ({ text })) : recipe.steps,
+    servings,
+    yieldGrams: explicitYield || inferredYield || null
+  };
+  const result = calcRecipe(actualRecipe);
+  const total = result.total;
+  // Масса в исходной карточке не является новым взвешиванием. Её
+  // пропорциональную оценку используем только при неизменной закладке.
+  if (inferredYield) {
+    total.yieldMeasured = false;
+    total.yieldFromBase = true;
+  }
+  total.actualNutritionUsable = total.complete || (total.hasMeasuredIngredients &&
+    !total.referenceInvalid && actualRecipe.nutritionReview?.status !== "needs-review");
+  return result;
+}
+
+const COOK_NUTRIENTS = ["kcal", "protein", "fat", "carbs", "fiber"];
+const COOK_TOTAL_FIELDS = [...COOK_NUTRIENTS, "fiberKnown", "gi", "giCoverage", "gl", "glKnown", "grams", "yieldGrams", "estimatedYield"];
+const COOK_PORTION_FIELDS = [...COOK_NUTRIENTS, "fiberKnown", "gl", "glKnown", "grams"];
+
+function cookFiniteFields(value, fields) {
+  return Object.fromEntries(fields.map(key => [key, Number.isFinite(value?.[key]) ? value[key] : null]));
+}
+
+function cookNutritionPerServing(total, servings) {
+  const complete = Boolean(servings && total.complete);
+  const fiberComplete = Boolean(servings && total.fiberComplete);
+  const nutrition = { complete, fiberComplete, known: {} };
+  for (const key of COOK_NUTRIENTS) {
+    const full = key === "fiber" ? fiberComplete : complete;
+    nutrition[key] = full ? total.perServing[key] : null;
+    const known = key === "fiber" ? total.perServing?.fiberKnown
+      : (total.actualNutritionUsable ?? total.hasMeasuredIngredients) ? total.perServing?.[key] : null;
+    nutrition.known[key] = Number.isFinite(known) ? known : null;
+  }
+  return nutrition;
+}
+
+// Снимок для дневника и меню. В нём только состав и результаты расчёта,
+// без личных оценок, заметок, фотографий или ответов недельного опросника.
+function cookActualSnapshot(recipe, run) {
+  const { rows, total } = calculateCookNutrition(recipe, run);
+  const servings = total.servings > 0 ? total.servings : null;
+  const nutrition = cookNutritionPerServing(total, servings);
+  const ingredients = (run.ingredients || []).map((item, index) => {
+    const product = findProduct(item.product);
+    const grams = rows[index].grams > 0 && Number.isFinite(rows[index].grams) ? rows[index].grams : null;
+    const waste = ingredientWaste(item, product);
+    const amount = item.amount == null || item.amount === "" ? null : Number(item.amount);
+    return {
+      product: item.product,
+      amount: Number.isFinite(amount) && amount >= 0 ? amount : null,
+      unit: String(item.unit || ""),
+      waste,
+      grams,
+      grossGrams: grams === null ? null : grossFromNet(grams, waste),
+      known: Boolean(rows[index].known)
+    };
+  });
+  return {
+    version: 1, recipeId: recipe.id, cookId: run.id,
+    savedAt: new Date().toISOString(), servings,
+    yieldGrams: total.yieldMeasured ? total.yieldGrams : null,
+    ingredients,
+    total: {
+      complete: Boolean(total.complete), fiberComplete: Boolean(total.fiberComplete),
+      hasMeasuredIngredients: Boolean(total.actualNutritionUsable), referenceInvalid: Boolean(total.referenceInvalid),
+      yieldMeasured: Boolean(total.yieldMeasured), yieldFromBase: Boolean(total.yieldFromBase),
+      ...cookFiniteFields(total, COOK_TOTAL_FIELDS),
+      perServing: total.perServing ? cookFiniteFields(total.perServing, COOK_PORTION_FIELDS) : null,
+      per100g: total.per100g ? cookFiniteFields(total.per100g, COOK_PORTION_FIELDS) : null
+    },
+    nutrition
+  };
+}
+
+function validCookActual(actual) {
+  const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  const text = value => typeof value === "string" && value.trim().length > 0;
+  const number = value => Number.isFinite(value) && value >= 0;
+  const nullable = value => value === null || number(value);
+  const positive = value => value === null || number(value) && value > 0;
+  const finiteFields = (value, fields) => object(value) && fields.every(key => nullable(value[key]));
+  const flags = (value, fields) => fields.every(key => typeof value[key] === "boolean");
+  if (!object(actual) || actual.version !== 1 || !text(actual.recipeId) || !text(actual.cookId) ||
+      !text(actual.savedAt) || !Number.isFinite(Date.parse(actual.savedAt)) ||
+      !positive(actual.servings) || !positive(actual.yieldGrams) || !Array.isArray(actual.ingredients)) return false;
+  if (!actual.ingredients.every(item => object(item) && text(item.product) && typeof item.unit === "string" &&
+      nullable(item.amount) && (item.waste == null || number(item.waste) && item.waste <= 95) &&
+      nullable(item.grams) && nullable(item.grossGrams) && typeof item.known === "boolean")) return false;
+  const { total, nutrition, servings } = actual;
+  if (!finiteFields(total, COOK_TOTAL_FIELDS) ||
+      !flags(total, ["complete", "fiberComplete", "hasMeasuredIngredients", "referenceInvalid", "yieldMeasured"]) ||
+      (total.yieldFromBase != null && typeof total.yieldFromBase !== "boolean") ||
+      !finiteFields(nutrition, COOK_NUTRIENTS) || !flags(nutrition, ["complete", "fiberComplete"]) ||
+      !finiteFields(nutrition.known, COOK_NUTRIENTS) ||
+      (total.per100g !== null && !finiteFields(total.per100g, COOK_PORTION_FIELDS)) ||
+      (total.perServing !== null && !finiteFields(total.perServing, COOK_PORTION_FIELDS))) return false;
+  if (Boolean(servings) !== Boolean(total.perServing) ||
+      nutrition.complete !== Boolean(servings && total.complete) ||
+      nutrition.fiberComplete !== Boolean(servings && total.fiberComplete) ||
+      total.yieldMeasured !== (actual.yieldGrams !== null)) return false;
+  const near = (a, b) => a === b || number(a) && number(b) && Math.abs(a - b) <= 1e-8 * Math.max(1, a, b);
+  if (actual.yieldGrams !== null && !near(actual.yieldGrams, total.yieldGrams)) return false;
+  if (servings && !near(total.perServing.grams, total.yieldGrams === null ? null : total.yieldGrams / servings)) return false;
+  return COOK_NUTRIENTS.every(key => {
+    const full = key === "fiber" ? nutrition.fiberComplete : nutrition.complete;
+    const part = total.perServing?.[key] ?? null;
+    const known = key === "fiber" ? total.perServing?.fiberKnown ?? null
+      : total.hasMeasuredIngredients ? part : null;
+    return (!full || number(part)) && near(nutrition[key], full ? part : null) &&
+      near(nutrition.known[key], known) &&
+      (!servings || near(part, total[key] === null ? null : total[key] / servings));
+  });
+}
+
+function publicCookActual(actual) {
+  if (!validCookActual(actual)) return null;
+  const { version, recipeId, cookId, savedAt, servings, yieldGrams, ingredients, total, nutrition } = actual;
+  return {
+    version, recipeId, cookId, savedAt, servings, yieldGrams,
+    ingredients: ingredients.map(({ product, amount, unit, waste, grams, grossGrams, known }) =>
+      ({ product, amount, unit, ...(waste == null ? {} : { waste }), grams, grossGrams, known })),
+    total: {
+      complete: total.complete, fiberComplete: total.fiberComplete,
+      hasMeasuredIngredients: total.hasMeasuredIngredients, referenceInvalid: total.referenceInvalid,
+      yieldMeasured: total.yieldMeasured, yieldFromBase: Boolean(total.yieldFromBase),
+      ...cookFiniteFields(total, COOK_TOTAL_FIELDS),
+      perServing: total.perServing ? cookFiniteFields(total.perServing, COOK_PORTION_FIELDS) : null,
+      per100g: total.per100g ? cookFiniteFields(total.per100g, COOK_PORTION_FIELDS) : null
+    },
+    nutrition: {
+      complete: nutrition.complete, fiberComplete: nutrition.fiberComplete,
+      ...cookFiniteFields(nutrition, COOK_NUTRIENTS), known: cookFiniteFields(nutrition.known, COOK_NUTRIENTS)
+    }
+  };
+}
+
+// Уточнение порций или взвешенного выхода не меняет исторический состав
+// и не подменяет его значениями из обновившегося справочника продуктов.
+function reportionCookActual(actual, actualServings = actual?.servings, actualYieldGrams = actual?.yieldGrams) {
+  const snapshot = publicCookActual(actual);
+  const positive = value => value === null || Number.isFinite(value) && value > 0;
+  if (!snapshot || !positive(actualServings) || !positive(actualYieldGrams)) return null;
+  if (actualServings === snapshot.servings && actualYieldGrams === snapshot.yieldGrams) return snapshot;
+  const total = snapshot.total;
+  const estimate = !total.yieldMeasured ? total.yieldGrams : total.estimatedYield;
+  total.yieldGrams = actualYieldGrams || estimate || 0;
+  total.yieldFromBase = Boolean(!actualYieldGrams && !total.yieldMeasured && total.yieldFromBase);
+  total.yieldMeasured = actualYieldGrams !== null;
+  total.perServing = actualServings ? Object.fromEntries(COOK_PORTION_FIELDS.map(key => [
+    key, key === "grams" ? total.yieldGrams / actualServings
+      : total[key] === null ? null : total[key] / actualServings
+  ])) : null;
+  total.per100g = total.yieldGrams > 0 ? Object.fromEntries(COOK_PORTION_FIELDS.map(key => [
+    key, ["grams", "gl", "glKnown"].includes(key) ||
+      ["fiber", "fiberKnown"].includes(key) && !total.complete && !total.yieldMeasured ||
+      total[key] === null ? null : total[key] / total.yieldGrams * 100
+  ])) : null;
+  return {
+    ...snapshot, savedAt: new Date().toISOString(), servings: actualServings,
+    yieldGrams: actualYieldGrams, total, nutrition: cookNutritionPerServing(total, actualServings)
+  };
+}
+
 // В поле порций допускаются подписи («4 вафли») и дроби («1,5 порции»).
 function parseServings(servings) {
   if (typeof servings === "number") return Number.isFinite(servings) && servings > 0 ? servings : 0;

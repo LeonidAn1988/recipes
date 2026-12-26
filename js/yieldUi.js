@@ -80,15 +80,94 @@ function activeYieldFactor(recipe, calculation = null) {
     ? factor : null;
 }
 
-// Открытие рецепта из недельного меню задаёт запланированную закладку.
-function setRecipeScaleForServings(recipeId, servings) {
+// Открытие из меню задаёт закладку и конкретное блюдо/партию для записи
+// результата. Выбор сохраняется только до начала сеанса готовки.
+function setRecipeScaleForServings(recipeId, servings, menuTarget = null) {
   const recipe = recipes.find(item => item.id === recipeId);
   if (!recipe || recipeId !== selectedId || !(parseServings(recipe.servings) > 0) ||
       !(servings > 0) || !Number.isFinite(servings)) return false;
-  yieldState = { recipeId, base: "servings", amount: String(servings), unit: "1000", mode: "gross" };
+  yieldState = { recipeId, base: "servings", amount: String(servings), unit: "1000", mode: "gross",
+    menuTarget: menuTarget?.recipeId === recipeId ? structuredClone(menuTarget) : null };
   renderYield(recipe);
   el("yieldDetails").open = true;
   return activeYieldFactor(recipe) !== null;
+}
+
+function activeCookTarget(recipeId) {
+  return recipeId === yieldState.recipeId && yieldState.menuTarget
+    ? structuredClone(yieldState.menuTarget) : null;
+}
+
+function clearCookMenuTarget() {
+  delete yieldState.menuTarget;
+}
+
+function cookTargetMatches(a, b) {
+  return a && b && JSON.stringify(a) === JSON.stringify(b);
+}
+
+// Дневник предлагает привязать результат к существующей записи меню.
+// При самостоятельной готовке пользователь видит доступные варианты;
+// при нескольких подходящих партиях ничего не выбираем за него.
+function cookMenuTargetOptions(recipe, run) {
+  const options = [];
+  const daily = typeof dailyCookTarget === "function" ? dailyCookTarget(recipe.id, { allowCreate: true }) : null;
+  if (daily) {
+    const count = daily.expected?.servings;
+    const otherActual = daily.expected?.actualCookId && daily.expected.actualCookId !== run.id;
+    options.push({
+      target: daily,
+      label: daily.create ? "Добавить фактическую готовку в меню дня"
+        : `Меню на день · ${formatPortionCount(count)} порц.${otherActual ? " · заменить прежний фактический состав" : ""}`,
+      selected: false
+    });
+  }
+  if (typeof weeklyPlannerUi !== "undefined" && typeof weeklyPlannerUi.cookTargets === "function") {
+    for (const option of weeklyPlannerUi.cookTargets(recipe.id, run.id)) {
+      options.push({ ...option, selected: false });
+    }
+  }
+  const available = options.filter(({ target }) => !target.create &&
+    (!target.expected?.actualCookId || target.expected.actualCookId === run.id));
+  const explicit = available.find(option => cookTargetMatches(option.target, run.menuTarget));
+  if (explicit) explicit.selected = true;
+  else if (!run.menuTarget && available.length === 1) {
+    const option = available[0];
+    const count = option.target.expected?.servings ?? option.target.servings;
+    if (Number.isFinite(count) && Number.isFinite(run.plannedServings) &&
+      Math.abs(count - run.plannedServings) <= 1e-8 * Math.max(1, count)) option.selected = true;
+  }
+  return options;
+}
+
+function applyCookActualToMenus(recipe, entry, targets) {
+  const applied = [], failures = [];
+  const actual = publicCookActual(entry.actualNutrition);
+  if (!targets.length) return { applied, failures };
+  if (!actual || actual.recipeId !== recipe.id || actual.cookId !== entry.id || !(actual.servings > 0)) {
+    return { applied, failures: ["Укажите фактическое количество порций для расчёта меню."] };
+  }
+  const multipleWeeks = targets.filter(target => target?.kind === "week").length > 1;
+  if (multipleWeeks) failures.push("Выберите одну партию недельного меню для этой готовки.");
+  for (const target of targets) {
+    if (!target || target.recipeId !== recipe.id || (multipleWeeks && target.kind === "week")) continue;
+    let result, label;
+    try {
+      if (target.kind === "day") {
+        label = "Меню на день";
+        result = attachDailyCookActual(target, actual);
+      } else if (target.kind === "week") {
+        label = "Меню на неделю";
+        result = weeklyPlannerUi.attachCookResult(target, actual);
+      } else continue;
+    } catch (error) {
+      console.warn("Не удалось учесть фактическую готовку в меню", error);
+      result = { ok: false };
+    }
+    if (result?.ok) applied.push(label);
+    else failures.push(result?.error || `${label}: не удалось сохранить фактический состав. Можно повторить из дневника готовки.`);
+  }
+  return { applied, failures };
 }
 
 // Запас продукта один на все шаги. Для расчёта до очистки складываем

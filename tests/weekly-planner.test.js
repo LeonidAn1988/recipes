@@ -9,8 +9,8 @@ const context = vm.createContext({ console, structuredClone, localStorage: {
 } });
 vm.runInContext(['products', 'recipes', 'store', 'nutrition', 'weeklyPlanner'].map(name =>
   fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8')).join('\n') +
-  '\nthis.engine = weeklyPlanner; this.recipes = DEFAULT_RECIPES; this.calculate = calcRecipe; this.scale = scaleRecipe;', context);
-const { engine, recipes, calculate, scale } = context;
+  '\nthis.engine = weeklyPlanner; this.recipes = DEFAULT_RECIPES; this.calculate = calcRecipe; this.scale = scaleRecipe; this.cookActual = cookActualSnapshot; this.reportion = reportionCookActual;', context);
+const { engine, recipes, calculate, scale, cookActual, reportion } = context;
 const plain = data => JSON.parse(JSON.stringify(data));
 const date = '2026-12-28';
 const ingredient = (product, amount = 100, unit = 'г', extra = {}) => ({ product, amount, unit, ...extra });
@@ -27,6 +27,79 @@ function oneDay(input) {
     return [`${day}|breakfast`, []];
   })) };
 }
+
+test('Фактический состав общей партии меняет все показатели по дням и неделе, не затрагивая другие партии', () => {
+  const original = recipe('apple', [ingredient('Яблоко', 200, 'г', { waste: 0 })]);
+  const input = answers([member('a'), member('b')], { batchCooking: true, batchDays: 1, batchMeals: ['breakfast'] });
+  let plan = engine.generate(input, []);
+  plan = engine.addEntry(plan, plan.slots[0].id, original.id, { a: 1, b: 0.5 }, input, [original]);
+  plan = engine.addEntry(plan, plan.slots[1].id, original.id, { a: 0.75 }, input, [original]);
+  plan = engine.addEntry(plan, plan.slots[2].id, original.id, { a: 1 }, input, [original]);
+  const [shared, other] = plan.batches;
+  const actual = cookActual(original, { id: 'cook', plannedServings: shared.servings, actualServings: 4,
+    actualYieldGrams: 420, ingredients: [ingredient('Морковь', 450, 'г', { waste: 0 })] });
+  const target = engine.cookTarget(plan, shared);
+  const result = engine.recordCookActual(plan, target, actual, input, [original]).plan;
+  assert.equal(plan.batches[0].actual, undefined);
+  assert.deepEqual(plain(result.batches[0].snapshot), plain(shared.snapshot));
+  assert.deepEqual(plain(result.batches[1]), plain(other));
+  assert.equal(result.batches[0].confirmedStorage, false);
+  assert.equal(result.batches[0].actualServings, 4);
+  const summary = engine.summarize(result);
+  for (const metric of ['kcal', 'protein', 'fat', 'carbs', 'fiber']) {
+    const per = actual.nutrition[metric];
+    near(summary.days[0].peopleById.a.totals[metric], per);
+    near(summary.days[0].peopleById.b.totals[metric], per * 0.5);
+    near(summary.days[1].peopleById.a.totals[metric], per * 0.75);
+    near(summary.days[2].peopleById.a.totals[metric], other.snapshot.nutrition[metric]);
+    near(summary.participants.a.weekly[metric], per * 1.75 + other.snapshot.nutrition[metric]);
+    near(summary.participants.b.weekly[metric], per * 0.5);
+  }
+  assert.equal(engine.recordCookActual(result, target, actual).unchanged, true);
+  assert.throws(() => engine.recordCookActual(result, target, { ...actual, cookId: 'other' }), /другая готовка/);
+  const changed = plain(result);
+  changed.batches[0].actualServings = 2.5;
+  near(engine.summarize(changed).days[0].peopleById.a.totals.fiber, actual.total.fiber / 2.5);
+  assert.equal(changed.batches[0].actual.servings, 4);
+  changed.batches[0].confirmedStorage = true;
+  changed.batches[0].availableUntil = changed.slots[1].date;
+  const correction = reportion(actual, 5, 400);
+  assert.throws(() => engine.recordCookActual(changed, target, correction), /Партия изменилась/);
+  const corrected = engine.recordCookActual(changed, engine.cookTarget(changed, changed.batches[0], actual.cookId),
+    correction, input, [original]).plan;
+  assert.equal(corrected.batches[0].actualServings, 5);
+  assert.equal(corrected.batches[0].confirmedStorage, true);
+  near(engine.summarize(corrected).days[0].peopleById.a.totals.fiber, actual.total.fiber / 5);
+  assert.ok(engine.regenerate(input, [original], { previousPlan: result }).batches.some(b => b.actual?.cookId === 'cook'));
+  assert.equal(summary.shopping.some(row => row.name === 'Морковь'), false);
+});
+
+test('Фактическая замена проверяется на исключения, неизвестное не подменяется планом', () => {
+  const original = recipe('apple', [ingredient('Яблоко', 200, 'г', { waste: 0 })]);
+  const input = oneDay(answers([member('a', { excludeProducts: ['Морковь'] })]));
+  const plan = engine.generate(input, [original]);
+  const actual = cookActual(original, { id: 'cook', actualServings: 1,
+    ingredients: [ingredient('Морковь'), ingredient('Неизвестный состав')] });
+  const result = engine.recordCookActual(plan, engine.cookTarget(plan, plan.batches[0]), actual, input, [original]).plan;
+  assert.ok(result.issues.some(issue => issue.code === 'forbiddenAssignment' && issue.blocking));
+  const totals = engine.summarize(result).days[0].peopleById.a.totals;
+  assert.equal(totals.kcal, null);
+  assert.equal(totals.fiber, null);
+  near(totals.known.kcal, actual.nutrition.known.kcal);
+  near(totals.known.fiber, actual.nutrition.known.fiber);
+});
+
+test('Удаление и создание одноимённой партии аннулирует прежнюю точку привязки', () => {
+  const original = recipe('apple');
+  const input = oneDay(answers());
+  const old = engine.generate(input, [original]);
+  const target = engine.cookTarget(old, old.batches[0]);
+  const removed = engine.removeEntry(old, old.slots[0].id, old.slots[0].entries[0].id, input, [original]);
+  const added = engine.addEntry(removed, old.slots[0].id, original.id, { a: 1 }, input, [original]);
+  const actual = cookActual(original, { id: 'cook', actualServings: 1, ingredients: [ingredient('Яблоко')] });
+  assert.equal(old.batches[0].id, added.batches[0].id);
+  assert.throws(() => engine.recordCookActual(added, target, actual), /Партия изменилась/);
+});
 
 test('Каталог использует проверенный расчёт и сохраняет независимую полноту волокон', () => {
   const items = engine.catalog([recipe('apple'), recipe('oil', [ingredient('Яблоко'), ingredient('Растительное масло', 0, 'по вкусу')]), recipe('unknown', [ingredient('Неизвестный состав')]), recipe('no-servings', [ingredient('Яблоко')], { servings: '' })]);

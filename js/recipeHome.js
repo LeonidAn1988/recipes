@@ -241,17 +241,20 @@ const recipeHome = (() => {
     } else if (d.resume || d.dish) {
       const recipe = titleOf(d.resume || d.dish);
       if (!recipe) return renderRecipesView();
-      let servings = null;
+      let servings = null, target = null;
       if (d.resume) {
         const s = cookState(recipe.id);
         if (s.finished || !s.session) return renderRecipesView();
       } else if (d.weeklyBatch) {
-        const batch = weeklyTodayData()?.plan.batches.find(item => item.id === d.weeklyBatch && item.recipeId === recipe.id);
+        const weekly = weeklyTodayData();
+        const batch = weekly?.plan.batches.find(item => item.id === d.weeklyBatch && item.recipeId === recipe.id);
         if (!batch) return renderRecipesView();
         if (weeklyPlanner.staleBatches({ batches: [batch] }, recipes).length) return openMenuMode("week");
         servings = batch.status === "cooked" && batch.actualServings > 0 ? batch.actualServings : batch.servings;
+        if (batch.status === "planned") target = weeklyPlanner.cookTarget(weekly.plan, batch);
       } else {
         servings = menuItems.find(item => item.recipeId === recipe.id)?.servings;
+        target = dailyCookTarget(recipe.id);
       }
       const selector = '[data-recipe-id="' + CSS.escape(String(recipe.id)) + '"]';
       let match = el("recipeList").querySelector(selector);
@@ -259,7 +262,7 @@ const recipeHome = (() => {
       if (!match) return;
       match.click();
       if (d.resume) { el("cookBtn").focus({preventScroll:true}); openCookMode(recipe); }
-      else if (Number(servings) > 0) setRecipeScaleForServings(recipe.id, Number(servings));
+      else if (Number(servings) > 0) setRecipeScaleForServings(recipe.id, Number(servings), target);
     } else if (b.id === "homeDraft" || b.id === "bookDraft") recipeDraft.resume();
     else if (b.id === "homeMenu") openMenuMode("today");
     else if (b.id === "homeWeeklyMenu") openMenuMode("week");

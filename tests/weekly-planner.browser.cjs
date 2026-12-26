@@ -128,6 +128,9 @@ const fixture = fixtureFile ? JSON.parse(fs.readFileSync(fixtureFile, 'utf8')).d
     await root.locator(`[data-action="view-recipe"][data-batch=${JSON.stringify(batch.id)}]`).click();
     await page.waitForFunction(({ recipeId, servings }) => selectedId === recipeId && yieldState.recipeId === recipeId && yieldState.base === 'servings' && Math.abs(Number(yieldState.amount) - servings) < 1e-8,
       { recipeId: batch.recipeId, servings: portionCheck.servings });
+    const draftCookTarget = await page.evaluate(recipeId => activeCookTarget(recipeId), batch.recipeId);
+    assert.equal(draftCookTarget.scope, 'draft');
+    assert.equal(draftCookTarget.batchId, batch.id);
     assert.equal(await page.locator('#yieldDetails').evaluate(node => node.open), true, 'cooking from weekly batch opens exact portions');
     await page.locator('#backToListBtn').click();
     await page.locator('#tabBar [data-tab-view="menu"]').click();
@@ -150,10 +153,13 @@ const fixture = fixtureFile ? JSON.parse(fs.readFileSync(fixtureFile, 'utf8')).d
     await weeklyTile.waitFor();
     const weeklyTarget = await weeklyTile.evaluate(tile => {
       const batch = weeklyTodayData().plan.batches.find(item => item.id === tile.dataset.weeklyBatch);
-      return { recipeId: batch.recipeId, servings: batch.servings };
+      return { recipeId: batch.recipeId, servings: batch.servings, batchId: batch.id };
     });
     await weeklyTile.click();
     await page.waitForFunction(({ recipeId, servings }) => selectedId === recipeId && yieldState.recipeId === recipeId && yieldState.base === 'servings' && Math.abs(Number(yieldState.amount) - servings) < 1e-8, weeklyTarget);
+    const homeCookTarget = await page.evaluate(recipeId => activeCookTarget(recipeId), weeklyTarget.recipeId);
+    assert.equal(homeCookTarget.scope, 'approved');
+    assert.equal(homeCookTarget.batchId, weeklyTarget.batchId);
     await page.locator('#backToListBtn').click();
     const manualTarget = await page.evaluate(() => {
       const item = menuItems.find(item => parseServings(recipes.find(recipe => recipe.id === item.recipeId)?.servings) > 0);
@@ -162,11 +168,32 @@ const fixture = fixtureFile ? JSON.parse(fs.readFileSync(fixtureFile, 'utf8')).d
     if (manualTarget) {
       await page.locator(`#homeToday [data-dish=${JSON.stringify(manualTarget.recipeId)}]:not([data-weekly-batch])`).click();
       await page.waitForFunction(({ recipeId, servings }) => selectedId === recipeId && yieldState.recipeId === recipeId && yieldState.base === 'servings' && Math.abs(Number(yieldState.amount) - servings) < 1e-8, manualTarget);
+      assert.equal(await page.evaluate(recipeId => activeCookTarget(recipeId)?.kind, manualTarget.recipeId), 'day');
       await page.locator('#backToListBtn').click();
     }
     await page.locator('#tabBar [data-tab-view="menu"]').click();
     const before = await page.evaluate(keys => Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)])), Object.keys(fixture));
     assert.deepEqual(before, initial.data, 'old user storage remains byte-identical after planning');
+    const attachment = await page.evaluate(target => {
+      const recipe = recipes.find(item => item.id === target.recipeId);
+      const targetBatch = weeklyStore.getState().plans.find(item => item.id === target.planId).batches.find(batch => batch.id === target.batchId);
+      const actual = cookActualSnapshot(recipe, { id: 'browser-week-cook', actualServings: targetBatch.servings,
+        ingredients: [{ product: 'Морковь', amount: 350, unit: 'г', waste: 0 }] });
+      const result = weeklyPlannerUi.attachCookResult(target, actual);
+      if (!result.ok) throw Error(result.error);
+      const batch = result.plan.batches.find(item => item.id === target.batchId);
+      return { status: batch.status, actual: batch.actual, nutrition: weeklyPlanner.batchNutrition(batch),
+        oldSnapshot: targetBatch.snapshot, plannedSnapshot: batch.snapshot, stored: weeklyStore.getState().plans.find(item => item.id === target.planId).batches.find(item => item.id === target.batchId).actual };
+    }, homeCookTarget);
+    assert.equal(attachment.status, 'cooked');
+    assert.deepEqual(attachment.oldSnapshot, attachment.plannedSnapshot);
+    assert.equal(attachment.actual.total.fiber, attachment.stored.total.fiber);
+    assert.equal(attachment.nutrition.fiber, attachment.actual.nutrition.fiber);
+    await page.locator('#menuModeWeek').click();
+    await root.locator('[data-action="tab"][data-tab="nutrition"]').click();
+    await root.getByText('Для партий с записью готовки', { exact: false }).waitFor();
+    await root.locator('[data-action="tab"][data-tab="cooking"]').click();
+    await root.getByText('Фактический состав и КБЖУ', { exact: true }).waitFor();
     const overflow = async () => page.evaluate(() => {
       const root = document.querySelector('#weeklyPlannerRoot');
       return { root: root.scrollWidth - root.clientWidth, page: document.documentElement.scrollWidth - innerWidth };
