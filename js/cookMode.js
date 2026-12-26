@@ -62,6 +62,9 @@ function commitCook(state) {
   cook.state = state;
   cook.step = state.step;
   cook.recipe.ingredients = state.session.ingredients;
+  if (state.session.scaleFactor) {
+    cook.recipe.yieldGrams = cookPlannedYield(state.session);
+  }
   return true;
 }
 
@@ -163,8 +166,14 @@ function openCookMode(recipe, previousResult = null, repeat = null) {
   if (!previousResult && state.finished) {
     Object.assign(state, { step: 0, finished: false, steps: [], ings: [], session: null });
   }
+  const requestedFactor = typeof activeYieldFactor === "function" ? activeYieldFactor(recipe) : null;
   if (!previousResult) {
-    if (!state.session) state.session = startCookSession(recipe);
+    if (!state.session) {
+      const portions = parseServings(recipe.servings);
+      const factor = repeat ? (repeat.plannedServings && portions ? repeat.plannedServings / portions
+        : repeat.scaleFactor || 1) : requestedFactor || 1;
+      state.session = startCookSession(recipe, factor);
+    }
     const run = state.session;
     if (repeat) {
       run.ingredients = structuredClone(repeat.ingredients);
@@ -181,12 +190,17 @@ function openCookMode(recipe, previousResult = null, repeat = null) {
     ...step, image: step.text === recipe.steps?.[i]?.text ? recipe.steps[i].image : ""
   }));
   const view = ["list", "ings"].includes(run?.view) ? run.view : "steps";
+  const batch = previousResult || run;
   cook = {
     owner: currentMemberId(), state, step: state.step, tab: steps.length ? view : "ings",
-    recipe: { ...recipe, steps, ingredients: previousResult?.ingredients || run.ingredients },
+    recipe: { ...recipe, steps, ingredients: batch.ingredients,
+      ...(batch.scaleFactor ? { servings: batch.plannedServings || recipe.servings,
+        yieldGrams: cookPlannedYield(batch) } : {}) },
     review: previousResult || (run.reviewAt ? cookResult(state) : null),
     editingResult: Boolean(previousResult),
-    lastNote: (repeat || cookLog(recipe.id)[0])?.note
+    lastNote: (repeat || cookLog(recipe.id)[0])?.note,
+    savedBatch: !previousResult && !repeat && requestedFactor !== null &&
+      requestedFactor !== (run.scaleFactor || 1)
   };
   // При повторе исходная кнопка исчезнет из дневника до завершения готовки.
   // В WebKit касание может вообще не перевести фокус с body на кнопку.
@@ -204,6 +218,23 @@ function openCookMode(recipe, previousResult = null, repeat = null) {
   renderCook();
   cook.tick = setInterval(updateCookWatch, 500);
   setTimeout(() => { if (cook && !cook.review) el("cookMode").querySelector(".cook-close").focus(); }, 0);
+}
+
+function cookPlannedYield(run) {
+  const yieldGrams = Number(run.baseYield) * run.scaleFactor;
+  return yieldGrams > 0 && Number.isFinite(yieldGrams) &&
+    sameCookIngredients(run.planned, run.ingredients) ? yieldGrams : null;
+}
+
+function cookBatchHint() {
+  const run = cook.state.session;
+  if (!run?.scaleFactor && !cook.savedBatch) return "";
+  const label = cookPlanLabel(run) || "Закладка по исходному рецепту";
+  const note = cook.savedBatch ? "Продолжается сохранённая готовка. " : "";
+  const amounts = run?.scaleFactor
+    ? " Количество продуктов указано в пересчитанном списке; в тексте инструкции могут встречаться исходные значения."
+    : " Количество продуктов указано в списке.";
+  return `<p class="hint cook-batch-hint">${note}${esc(label)}.${amounts}</p>`;
 }
 
 function closeCookMode() {
@@ -335,6 +366,7 @@ function cookProducts(steps, ingredients) {
   if (table) {
     return `<section class="cook-prep">
       <h3>Продукты под рукой</h3>
+      ${cookBatchHint()}
       <p class="hint">Отметьте, что подготовили.${steps.length ? " Галочки на шагах отдельные." : ""}</p>
       ${rows}${add}
       <p class="hint">Нажмите на карандаш, чтобы изменить продукт или количество.</p>
@@ -346,10 +378,10 @@ function cookProducts(steps, ingredients) {
     </section>`;
   }
   if (cook.tab === "list") {
-    return `<details class="cook-plan-products" ${cook.showProducts ? "open" : ""}>
+    return `${cookBatchHint()}<details class="cook-plan-products" ${cook.showProducts ? "open" : ""}>
       <summary>Продукты шага${now.length ? ` (${now.length})` : ""}</summary>${rows}${add}</details>`;
   }
-  return `${now.length ? `<div class="cook-needs"><div class="cook-needs-title">На этом шаге</div>${rows}</div>` : ""}${add}`;
+  return `${cookBatchHint()}${now.length ? `<div class="cook-needs"><div class="cook-needs-title">На этом шаге</div>${rows}</div>` : ""}${add}`;
 }
 
 function cookTimerButton(step) {

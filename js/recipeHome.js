@@ -54,9 +54,11 @@ const recipeHome = (() => {
         const amount = person ? Number(entry.portions[person] || 0) : Object.values(entry.portions).reduce((sum, n) => sum + n, 0);
         if (amount <= 0) return "";
         const recipe = titleOf(entry.batch.recipeId);
+        const batchAmount = entry.batch.status === "cooked" && entry.batch.actualServings > 0 ? entry.batch.actualServings : entry.batch.servings;
+        const batchLabel = batchAmount > 0 && Math.abs(batchAmount - amount) > 1e-8 ? ` · партия ${menuPortions(batchAmount)}` : "";
         const label = '<span><strong>' + esc(entry.batch.recipeTitle) + '</strong><span>' +
-          esc((WEEKLY_MEALS[slot.meal] || slot.meal) + " · " + menuPortions(amount)) + '</span></span>';
-        return recipe ? button('class="home-dish" data-dish="' + esc(recipe.id) + '"', picture(recipe) + label) :
+          esc((WEEKLY_MEALS[slot.meal] || slot.meal) + " · " + menuPortions(amount) + batchLabel) + '</span></span>';
+        return recipe ? button('class="home-dish" data-dish="' + esc(recipe.id) + '" data-weekly-batch="' + esc(entry.batch.id) + '"', picture(recipe) + label) :
           '<div class="home-dish">' + label + '</div>';
       })).join("");
       html += '<h2>Сегодня по плану недели</h2>' + (dishes || '<p>Нет запланированных блюд.</p>') +
@@ -239,12 +241,25 @@ const recipeHome = (() => {
     } else if (d.resume || d.dish) {
       const recipe = titleOf(d.resume || d.dish);
       if (!recipe) return renderRecipesView();
+      let servings = null;
       if (d.resume) {
         const s = cookState(recipe.id);
         if (s.finished || !s.session) return renderRecipesView();
+      } else if (d.weeklyBatch) {
+        const batch = weeklyTodayData()?.plan.batches.find(item => item.id === d.weeklyBatch && item.recipeId === recipe.id);
+        if (!batch) return renderRecipesView();
+        if (weeklyPlanner.staleBatches({ batches: [batch] }, recipes).length) return openMenuMode("week");
+        servings = batch.status === "cooked" && batch.actualServings > 0 ? batch.actualServings : batch.servings;
+      } else {
+        servings = menuItems.find(item => item.recipeId === recipe.id)?.servings;
       }
-      el("recipeList").querySelector('[data-recipe-id="' + CSS.escape(String(recipe.id)) + '"]')?.click();
+      const selector = '[data-recipe-id="' + CSS.escape(String(recipe.id)) + '"]';
+      let match = el("recipeList").querySelector(selector);
+      if (!match) { resetRecipeFilters(); match = el("recipeList").querySelector(selector); }
+      if (!match) return;
+      match.click();
       if (d.resume) { el("cookBtn").focus({preventScroll:true}); openCookMode(recipe); }
+      else if (Number(servings) > 0) setRecipeScaleForServings(recipe.id, Number(servings));
     } else if (b.id === "homeDraft" || b.id === "bookDraft") recipeDraft.resume();
     else if (b.id === "homeMenu") openMenuMode("today");
     else if (b.id === "homeWeeklyMenu") openMenuMode("week");

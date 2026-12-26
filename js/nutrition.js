@@ -163,6 +163,9 @@ function getUnitsForProduct(product) {
   const own = product.units || {};
   return {
     "г": 1,
+    "кг": 1000,
+    ...(Number.isFinite(own["мл"]) && own["мл"] > 0 && own["л"] == null ? { "л": own["мл"] * 1000 } : {}),
+    ...(Number.isFinite(own["л"]) && own["л"] > 0 && own["мл"] == null ? { "мл": own["л"] / 1000 } : {}),
     ...own,
     "ст.л.": own["ст.л."] ?? 15,
     "ч.л.": own["ч.л."] ?? 5,
@@ -297,18 +300,63 @@ function calcIngredient(ingredient) {
   };
 }
 
+// Временная закладка для расчёта и готовки. Исходная карточка, её история и
+// количество порций в семейной книге не меняются.
+function scaleRecipe(recipe, factor) {
+  if (!recipe || !(factor > 0) || !Number.isFinite(factor)) return null;
+  const ingredients = (recipe.ingredients || []).map(ingredient => {
+    const scaled = { ...ingredient };
+    const amount = ingredient.amount == null || ingredient.amount === "" ? NaN : Number(ingredient.amount);
+    if (ingredient.unit !== "по вкусу" && Number.isFinite(amount)) {
+      scaled.amount = amount * factor;
+      if (factor !== 1) delete scaled.sourceAmount;
+    }
+    if (Array.isArray(ingredient.stepAmounts)) {
+      scaled.stepAmounts = ingredient.stepAmounts.map(part => ({
+        ...part,
+        amount: ingredient.unit !== "по вкусу" && part.amount != null && Number.isFinite(Number(part.amount))
+          ? Number(part.amount) * factor : part.amount
+      }));
+    }
+    return scaled;
+  });
+  const servings = parseServings(recipe.servings);
+  const yieldGrams = Number(recipe.yieldGrams);
+  return {
+    ...recipe,
+    ingredients,
+    ...(servings > 0 ? { servings: servings * factor } : {}),
+    ...(yieldGrams > 0 && Number.isFinite(yieldGrams) ? { yieldGrams: yieldGrams * factor } : {})
+  };
+}
+
 // Опубликованный состав относится к исходному рецепту. При изменении
 // ингредиентов или приготовления используем расчёт по текущему составу.
+// Пропорциональное увеличение всей закладки сохраняет исходную рецептуру.
 function publishedFiberReference(recipe) {
   if (typeof DEFAULT_RECIPES === "undefined") return null;
   const seed = DEFAULT_RECIPES.find(r => r.id === recipe.id && r.fiberReference);
   if (!seed || seed.method !== recipe.method) return null;
-  const composition = r => (r.ingredients || []).map(i => [i.product, i.amount, i.unit, i.waste ?? null]);
   const preparation = r => (r.steps || []).map(step => step.text || step);
-  if (JSON.stringify(composition(seed)) !== JSON.stringify(composition(recipe)) ||
+  if (seed.ingredients.length !== recipe.ingredients.length ||
       JSON.stringify(preparation(seed)) !== JSON.stringify(preparation(recipe)) ||
       recipe.ingredients.some(i => findProduct(i.product)?.custom)) return null;
-  return seed.fiberReference;
+  let factor = null;
+  for (let i = 0; i < seed.ingredients.length; i++) {
+    const original = seed.ingredients[i];
+    const current = recipe.ingredients[i];
+    if (original.product !== current.product || original.unit !== current.unit ||
+        (original.waste ?? null) !== (current.waste ?? null)) return null;
+    if (original.unit === "по вкусу" || !(original.amount > 0)) {
+      if (original.amount !== current.amount) return null;
+      continue;
+    }
+    const ratio = current.amount / original.amount;
+    if (!(ratio > 0) || !Number.isFinite(ratio)) return null;
+    if (factor === null) factor = ratio;
+    else if (Math.abs(ratio - factor) > factor * 1e-8) return null;
+  }
+  return { ...seed.fiberReference, factor: factor ?? 1 };
 }
 
 // Некоторые блюда готовят из большой закладки, часть которой выбрасывают
@@ -361,7 +409,7 @@ function calcRecipe(recipe) {
   // Иначе это соус (сливки к пасте), а крупа варится в воде вне рецепта.
   const liquidGrams = rows.reduce((sum, r) => sum + (r.liquid ? r.grams : 0), 0);
   const grainGrams = rows.reduce((sum, r) => sum + (r.group === "grain" ? r.grams : 0), 0);
-  const hasLiquid = grainGrams > 0 && liquidGrams >= grainGrams * 1.5;
+  const hasLiquid = grainGrams > 0 && liquidGrams >= grainGrams * 1.5 * (1 - 1e-12);
 
   const raw = { grams: 0, kcal: 0, protein: 0, fat: 0, carbs: 0 };
   const total = { grams: 0, kcal: 0, protein: 0, fat: 0, carbs: 0 };
@@ -477,7 +525,7 @@ function calcRecipe(recipe) {
   // Для углеводов без измеренного ГИ нагрузка неизвестна. Храним отдельно
   // сумму по известным продуктам и полный итог при полном покрытии.
   total.glKnown = carbsWithGi > 0 || total.carbs === 0 ? giWeightedSum / 100 : null;
-  total.gl = total.carbs - carbsWithGi < 1e-8 ? total.glKnown : null;
+  total.gl = total.carbs - carbsWithGi <= total.carbs * 1e-10 ? total.glKnown : null;
   if (referenceInvalid) {
     total.gi = total.gl = total.glKnown = null;
     total.giCoverage = 0;
@@ -494,7 +542,7 @@ function calcRecipe(recipe) {
   const reference = recipe.nutritionReview?.status === "needs-review" ? null : publishedFiberReference(recipe);
   if (Number.isFinite(reference?.perServing) && reference.perServing >= 0 &&
       Number.isFinite(reference.servings) && reference.servings > 0) {
-    total.fiber = total.fiberKnown = reference.perServing * reference.servings;
+    total.fiber = total.fiberKnown = reference.perServing * reference.servings * reference.factor;
     total.fiberComplete = true;
     total.fiberReference = reference;
   } else if (!total.fiberComplete && total.complete && total.yieldGrams > 0 && Number.isFinite(total.yieldGrams)) {
@@ -537,9 +585,20 @@ function calcRecipe(recipe) {
 
 // В поле порций допускаются подписи («4 вафли») и дроби («1,5 порции»).
 function parseServings(servings) {
+  if (typeof servings === "number") return Number.isFinite(servings) && servings > 0 ? servings : 0;
   const match = String(servings || "").match(/(?:\d+[\s-]+)?\d+\s*\/\s*\d+|(?:\d+\s*)?[½⅓⅔¼¾⅛⅜⅝⅞]|\d+(?:[,.]\d+)?/);
   const n = match ? parseAmount(match[0]) : 0;
   return Number.isFinite(n) ? n : 0;
+}
+
+// Для меню и закладки сохраняем точность долей порции, например 0,625.
+function formatPortionCount(count) {
+  if (!Number.isFinite(count)) return "—";
+  if (!(count > 0)) return count === 0 ? "0" : "—";
+  const rest = count - Math.floor(count);
+  if (FRACTION_STEPS.some(([fraction]) => Math.abs(rest - fraction) < 1e-10)) return formatAmount(count);
+  return count < 0.001 ? count.toLocaleString("ru-RU", { maximumSignificantDigits: 3 })
+    : count.toLocaleString("ru-RU", { maximumFractionDigits: 4, useGrouping: false });
 }
 
 // Категории ГИ: низкий ≤55, средний 56–69, высокий ≥70.

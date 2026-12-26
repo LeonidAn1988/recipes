@@ -53,12 +53,15 @@ const weeklyPlanner = (() => {
   function grams(amount, unit, product) {
     amount = num(amount);
     if (amount === null || amount < 0 || !unit) return null;
-    if (same(unit, 'кг')) return amount * 1000;
-    if (same(unit, 'г')) return amount;
-    if (same(unit, 'л') && product?.units?.['мл']) return amount * 1000 * product.units['мл'];
-    if (!product || same(unit, 'по вкусу')) return null;
+    if (same(unit, 'по вкусу')) return null;
+    if (!product) {
+      if (same(unit, 'кг')) return amount * 1000;
+      if (same(unit, 'г')) return amount;
+      return null;
+    }
     const factor = typeof getUnitsForProduct === 'function' ? getUnitsForProduct(product)[unit] : product.units?.[unit];
-    return positive(factor) === null ? null : amount * factor;
+    if (positive(factor) === null) return null;
+    return typeof toGrams === 'function' ? toGrams(amount, unit, product) : amount * factor;
   }
 
   function minutes(value) {
@@ -122,7 +125,9 @@ const weeklyPlanner = (() => {
       METRICS.forEach(metric => {
         const complete = metric === 'fiber' ? nutrition.fiberComplete : nutrition.complete;
         nutrition[metric] = complete ? num(total.perServing?.[metric]) : null;
-        nutrition.known[metric] = baseServings && !total.referenceInvalid && recipe.nutritionReview?.status !== 'needs-review' ? num(total.perServing?.[metric === 'fiber' ? 'fiberKnown' : metric]) : null;
+        const hasKnownData = complete || metric === 'fiber' || total.hasMeasuredIngredients;
+        nutrition.known[metric] = baseServings && hasKnownData && !total.referenceInvalid && recipe.nutritionReview?.status !== 'needs-review'
+          ? num(total.perServing?.[metric === 'fiber' ? 'fiberKnown' : metric]) : null;
       });
       const ingredients = list(recipe.ingredients).map((ingredient, i) => {
         const name = String(ingredient.product || ingredient.name || '').trim();
@@ -257,7 +262,7 @@ const weeklyPlanner = (() => {
   }
   function chooseBatch(plan, slot, item, portions, prefs, probe = false) {
     const existing = plan.batches.find(batch => {
-      if (batch.recipeId !== item.id || batch.cookDate > slot.date) return false;
+      if (batch.recipeId !== item.id || batch.cookDate > slot.date || !sameBatchRecipe(batch, item)) return false;
       const age = Math.round((Date.parse(slot.date) - Date.parse(batch.cookDate)) / DAY);
       const sameSlot = slot.entries.some(entry => entry.batchId === batch.id);
       const allowedMeal = !Array.isArray(prefs.batchMeals) || prefs.batchMeals.includes(slot.meal);
@@ -270,7 +275,7 @@ const weeklyPlanner = (() => {
     if (probe) return {};
     return batchFor(item, slot, plan);
   }
-  function emptyNutrition() { return { kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, known: { kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0 }, complete: true, fiberComplete: true, portions: 0, meals: 0 }; }
+  function emptyNutrition() { return { kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, known: { kcal: null, protein: null, fat: null, carbs: null, fiber: null }, complete: true, fiberComplete: true, portions: 0, meals: 0 }; }
   function collectNutrition(total, nutrition, portions) {
     for (const metric of METRICS) {
       const value = num(nutrition?.[metric]);
@@ -433,6 +438,29 @@ const weeklyPlanner = (() => {
   function ingredientSignature(ingredients) {
     return JSON.stringify(list(ingredients).map(ingredient => [ingredient.name || ingredient.product, ingredient.amount ?? null, ingredient.unit || '', ingredient.grams ?? null, ingredient.grossGrams ?? null]));
   }
+  function sameNumber(left, right) {
+    const a = num(left), b = num(right);
+    return a === null || b === null ? a === b : Math.abs(a - b) <= EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
+  }
+  function sameNutrition(left, right) {
+    return METRICS.every(metric => sameNumber(left?.[metric], right?.[metric]) &&
+      sameNumber(num(left?.known?.[metric]) ?? left?.[metric], num(right?.known?.[metric]) ?? right?.[metric]));
+  }
+  function sameBatchIngredients(batch, item) {
+    return ingredientSignature(batch.snapshot?.ingredients) === ingredientSignature(item.ingredients) &&
+      sameNumber(batch.baseServings, item.baseServings);
+  }
+  function sameBatchRecipe(batch, item) {
+    return sameBatchIngredients(batch, item) &&
+      sameNumber(batch.snapshot?.measuredPerServingGrams, item.measuredPerServingGrams) &&
+      sameNutrition(batch.snapshot?.nutrition, item.nutrition);
+  }
+  function staleBatches(plan, recipes) {
+    const ids = new Set(list(plan?.batches).map(batch => batch.recipeId));
+    const items = new Map(catalog(list(recipes).filter(recipe => ids.has(String(recipe?.id)))).map(item => [item.id, item]));
+    return list(plan?.batches).filter(batch => items.has(batch.recipeId) &&
+      !sameBatchRecipe(batch, items.get(batch.recipeId))).map(batch => ({ id: batch.id, status: batch.status }));
+  }
   function unresolvedReason(plan, slot, member, prefs, items) {
     const mealItems = items.filter(item => item.mealTypes.includes(slot.meal));
     if (!mealItems.length) return 'Нет рецептов для выбранного приёма пищи';
@@ -462,7 +490,10 @@ const weeklyPlanner = (() => {
           const batch = plan.batches.find(candidate => candidate.id === entry.batchId);
           const item = items.find(candidate => candidate.id === batch?.recipeId);
           if (!batch || !item) { addIssue(plan, slot, memberId, 'Исходный рецепт недоступен; сохранён снимок', 'recipeUnavailable', true); continue; }
-          if (ingredientSignature(batch.snapshot?.ingredients) !== ingredientSignature(item.ingredients) || batch.baseServings !== item.baseServings) addIssue(plan, slot, memberId, 'Состав или порция исходного рецепта изменились; проверьте снимок', 'recipeChanged', true);
+          if (!sameBatchIngredients(batch, item)) addIssue(plan, slot, memberId, 'Состав или порция исходного рецепта изменились; проверьте снимок', 'recipeChanged', true);
+          else if (!sameBatchRecipe(batch, item)) addIssue(plan, slot, memberId,
+            batch.status === 'cooked' ? 'Пищевая ценность исходного рецепта уточнена; для готовой партии сохранён прежний расчёт' : 'Пищевая ценность или выход исходного рецепта изменились; обновите расчёт партии',
+            'nutritionChanged', batch.status !== 'cooked');
           const reason = ruleCheck(item, member, slot.meal, prefs, Boolean(entry.manual));
           if (!entry.manual && positive(member.weightGrams) && (num(batch.snapshot?.measuredPerServingGrams) !== item.measuredPerServingGrams || Math.abs((portionFor(member, item) || 0) - Number(entry.portions[memberId])) > EPSILON)) addIssue(plan, slot, memberId, 'Уточните долю порции по подтверждённому выходу блюда', 'weightPortion');
           if (reason) addIssue(plan, slot, memberId, reason, 'forbiddenAssignment', true);
@@ -732,7 +763,7 @@ const weeklyPlanner = (() => {
       participant.average = clone(participant.weekly);
       for (const metric of METRICS) {
         participant.average[metric] = filledDays && participant.weekly[metric] !== null ? participant.weekly[metric] / filledDays : null;
-        participant.average.known[metric] = filledDays ? participant.weekly.known[metric] / filledDays : null;
+        participant.average.known[metric] = filledDays && participant.weekly.known[metric] !== null ? participant.weekly.known[metric] / filledDays : null;
       }
       participant.average.meals = filledDays ? participant.weekly.meals / filledDays : 0;
       participant.average.portions = filledDays ? participant.weekly.portions / filledDays : 0;
@@ -818,14 +849,43 @@ const weeklyPlanner = (() => {
     const slot = currentSlot(plan, slotId), entry = currentEntry(slot, entryId);
     if (!entry || slot.locked || entry.locked || !portions || !Object.values(portions).some(positive)) return null;
     if (Object.entries(portions).some(([id, amount]) => !slot.participantIds.includes(id) || num(amount) === null || Number(amount) < 0)) return null;
+    const items = answers && recipes ? catalog(recipes) : null;
+    const batch = plan.batches.find(candidate => candidate.id === entry.batchId);
+    const item = items?.find(candidate => candidate.id === batch?.recipeId);
+    if (batch?.status === 'planned' && item && !sameBatchRecipe(batch, item)) return null;
     const replacement = Object.fromEntries(Object.entries(portions).filter(([, amount]) => positive(amount)).map(([id, amount]) => [id, Number(amount)]));
     const result = editPlan(plan);
     const updatedEntry = currentEntry(currentSlot(result, slotId), entryId);
     updatedEntry.portions = replacement;
     updatedEntry.manual = true;
     recount(result);
-    if (answers && recipes) return validate(result, normalizeAnswers(answers), catalog(recipes), context);
+    if (items) return validate(result, normalizeAnswers(answers), items, context);
     return result;
+  }
+  function refreshPlannedBatches(plan, rawAnswers, recipes, context = {}) {
+    const answers = normalizeAnswers(rawAnswers), items = catalog(recipes);
+    const result = editPlan(plan);
+    let updated = false;
+    for (const batch of result.batches) {
+      const item = items.find(candidate => candidate.id === batch.recipeId);
+      if (batch.status !== 'planned' || !item?.baseServings || sameBatchRecipe(batch, item)) continue;
+      batch.baseServings = item.baseServings;
+      batch.recipeTitle = item.title;
+      batch.snapshot = snapshot(item);
+      updated = true;
+      // Ручные и закреплённые порции остаются в выбранном количестве.
+      // Для автоматически рассчитанного веса сохраняем заданную массу еды.
+      for (const slot of result.slots) for (const entry of slot.entries) {
+        if (entry.batchId !== batch.id || entry.manual || entry.locked || slot.locked) continue;
+        for (const memberId of Object.keys(entry.portions)) {
+          const member = answers.participants.find(candidate => candidate.id === memberId);
+          if (!positive(member?.weightGrams)) continue;
+          const amount = portionFor(member, item);
+          if (positive(amount)) entry.portions[memberId] = amount;
+        }
+      }
+    }
+    return updated ? validate(recount(result), answers, items, context) : null;
   }
   function moveEntry(plan, sourceSlotId, entryId, destSlotId, answers, recipes, context = {}) {
     const source = currentSlot(plan, sourceSlotId), entry = currentEntry(source, entryId), dest = currentSlot(plan, destSlotId);
@@ -857,5 +917,5 @@ const weeklyPlanner = (() => {
   }
   function check(plan, rawAnswers, recipes, context = {}) { return validate(recount(clone(plan)), normalizeAnswers(rawAnswers), catalog(recipes), context); }
 
-  return { catalog, fingerprint, confirmationFingerprint, portionFor, eligibility, generate, regenerate, summarize, alternatives, replace, addEntry, removeEntry, setPortions, moveEntry, setAttendance, check };
+  return { catalog, fingerprint, confirmationFingerprint, portionFor, eligibility, generate, regenerate, summarize, alternatives, replace, addEntry, removeEntry, setPortions, refreshPlannedBatches, staleBatches, moveEntry, setAttendance, check };
 })();

@@ -10,7 +10,7 @@ const fixtureFile = process.env.RECIPES_WEEKLY_BACKUP;
 const fixture = fixtureFile ? JSON.parse(fs.readFileSync(fixtureFile, 'utf8')).data : {
   'recipes.data': [{ id: 'my-weekly-fixture', title: 'Семейный рецепт', category: 'Обед', ingredients: [], steps: [] }],
   'recipes.seeded': [],
-  'recipes.menu': [{ recipeId: 'my-weekly-fixture', servings: 2 }],
+  'recipes.menu': [{ recipeId: 'my-weekly-fixture', servings: 2 }, { recipeId: 'seed-1', servings: 1.75 }],
   'recipes.products': [],
   'recipes.profiles': { members: [{ id: 'fixture-member', name: 'Проверка' }], favorites: { 'fixture-member': ['my-weekly-fixture'] }, notes: { 'fixture-member': { 'my-weekly-fixture': 'Личная заметка' } } },
   'recipes.planner': { pantry: ['Лук'], templates: [], checked: {} },
@@ -77,6 +77,60 @@ const fixture = fixtureFile ? JSON.parse(fs.readFileSync(fixtureFile, 'utf8')).d
     assert.equal(new Set(draft.slots.map(slot => slot.date)).size, 7);
     assert.ok(draft.slots.some(slot => slot.entries.length));
     assert.equal(await page.evaluate(() => weeklyStore.getState().plans.length), 0);
+    const firstSlot = draft.slots.find(slot => slot.entries.length);
+    const firstEntry = firstSlot.entries[0];
+    const batch = draft.batches.find(candidate => candidate.id === firstEntry.batchId);
+    const memberId = Object.keys(firstEntry.portions)[0];
+    // Устаревший сохранённый расчёт можно явно обновить, не меняя блюда и порции.
+    await page.evaluate(batchId => {
+      const local = weeklyStore.getPrivate();
+      const target = local.draft.batches.find(candidate => candidate.id === batchId);
+      target.snapshot.nutrition.fiber = 99;
+      target.snapshot.nutrition.known.fiber = 99;
+      if (!weeklyStore.savePrivate({ draft: local.draft }).ok) throw Error('cannot save test stale draft');
+    }, batch.id);
+    await page.reload();
+    await page.locator('#menuModeWeek').click();
+    await root.locator('[data-action="refresh-batches"]').click();
+    const refreshed = await page.evaluate(() => weeklyStore.getPrivate().draft);
+    assert.deepEqual(refreshed.slots.map(slot => slot.entries.map(entry => entry.portions)), draft.slots.map(slot => slot.entries.map(entry => entry.portions)), 'refresh retains planned portions');
+    assert.equal(refreshed.batches.find(candidate => candidate.id === batch.id).snapshot.nutrition.fiber, batch.snapshot.nutrition.fiber);
+
+    const dayIndex = Math.round((Date.parse(firstSlot.date) - Date.parse(draft.startDate)) / 86400000);
+    await root.locator('[data-day-picker]').selectOption(String(dayIndex));
+    const edit = root.locator(`[data-action="entry-edit"][data-type="portions"][data-entry=${JSON.stringify(firstEntry.id)}]`);
+    await edit.locator('xpath=ancestor::details').first().locator('summary').click();
+    await edit.click();
+    const changedPortion = firstEntry.portions[memberId] + 0.625;
+    await root.locator(`[data-form="entry-portions"] input[name=${JSON.stringify('portion:' + memberId)}]`).fill(String(changedPortion));
+    await root.locator('[data-form="entry-portions"] button[type="submit"]').click();
+    const portionCheck = await page.evaluate(({ slotId, entryId, batchId, memberId, date }) => {
+      const plan = weeklyStore.getPrivate().draft;
+      const summary = weeklyPlanner.summarize(plan);
+      const totals = summary.days.find(day => day.date === date).peopleById[memberId].totals;
+      const weekly = summary.participants[memberId].weekly;
+      return { plan, value: plan.slots.find(slot => slot.id === slotId).entries.find(entry => entry.id === entryId).portions[memberId],
+        servings: plan.batches.find(batch => batch.id === batchId).servings, totals, weekly };
+    }, { slotId: firstSlot.id, entryId: firstEntry.id, batchId: batch.id, memberId, date: firstSlot.date });
+    assert.equal(portionCheck.value, changedPortion);
+    assert.ok(Math.abs(portionCheck.servings - batch.servings - 0.625) < 1e-8);
+    const beforeTotals = await page.evaluate(({ plan, date, memberId }) => {
+      const summary = weeklyPlanner.summarize(plan);
+      return { day: summary.days.find(day => day.date === date).peopleById[memberId].totals, week: summary.participants[memberId].weekly };
+    }, { plan: refreshed, date: firstSlot.date, memberId });
+    for (const metric of ['kcal', 'protein', 'fat', 'carbs', 'fiber']) {
+      if (beforeTotals.day[metric] === null || batch.snapshot.nutrition[metric] === null) continue;
+      const delta = 0.625 * batch.snapshot.nutrition[metric];
+      assert.ok(Math.abs(portionCheck.totals[metric] - beforeTotals.day[metric] - delta) < 1e-8, metric);
+      if (beforeTotals.week[metric] !== null) assert.ok(Math.abs(portionCheck.weekly[metric] - beforeTotals.week[metric] - delta) < 1e-8, metric);
+    }
+    await root.locator('[data-action="tab"][data-tab="cooking"]').click();
+    await root.locator(`[data-action="view-recipe"][data-batch=${JSON.stringify(batch.id)}]`).click();
+    await page.waitForFunction(({ recipeId, servings }) => selectedId === recipeId && yieldState.recipeId === recipeId && yieldState.base === 'servings' && Math.abs(Number(yieldState.amount) - servings) < 1e-8,
+      { recipeId: batch.recipeId, servings: portionCheck.servings });
+    assert.equal(await page.locator('#yieldDetails').evaluate(node => node.open), true, 'cooking from weekly batch opens exact portions');
+    await page.locator('#backToListBtn').click();
+    await page.locator('#tabBar [data-tab-view="menu"]').click();
     await root.locator('[data-action="review-plan"]').click();
     const reviewConfirmation = root.locator('[data-approve-incomplete]');
     if (await reviewConfirmation.count()) await reviewConfirmation.check();
@@ -90,6 +144,27 @@ const fixture = fixtureFile ? JSON.parse(fs.readFileSync(fixtureFile, 'utf8')).d
     assert.ok(await page.locator('#todayWeeklyMenu').isVisible());
     await page.locator('#todayWeeklyMenu button').click();
     assert.ok(await root.isVisible());
+    await page.locator('#tabBar [data-tab-view="recipes"]').click();
+    await page.locator('#homeModes [data-home="today"]').click();
+    const weeklyTile = page.locator('#homeToday [data-weekly-batch]').first();
+    await weeklyTile.waitFor();
+    const weeklyTarget = await weeklyTile.evaluate(tile => {
+      const batch = weeklyTodayData().plan.batches.find(item => item.id === tile.dataset.weeklyBatch);
+      return { recipeId: batch.recipeId, servings: batch.servings };
+    });
+    await weeklyTile.click();
+    await page.waitForFunction(({ recipeId, servings }) => selectedId === recipeId && yieldState.recipeId === recipeId && yieldState.base === 'servings' && Math.abs(Number(yieldState.amount) - servings) < 1e-8, weeklyTarget);
+    await page.locator('#backToListBtn').click();
+    const manualTarget = await page.evaluate(() => {
+      const item = menuItems.find(item => parseServings(recipes.find(recipe => recipe.id === item.recipeId)?.servings) > 0);
+      return item ? { recipeId: item.recipeId, servings: item.servings } : null;
+    });
+    if (manualTarget) {
+      await page.locator(`#homeToday [data-dish=${JSON.stringify(manualTarget.recipeId)}]:not([data-weekly-batch])`).click();
+      await page.waitForFunction(({ recipeId, servings }) => selectedId === recipeId && yieldState.recipeId === recipeId && yieldState.base === 'servings' && Math.abs(Number(yieldState.amount) - servings) < 1e-8, manualTarget);
+      await page.locator('#backToListBtn').click();
+    }
+    await page.locator('#tabBar [data-tab-view="menu"]').click();
     const before = await page.evaluate(keys => Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)])), Object.keys(fixture));
     assert.deepEqual(before, initial.data, 'old user storage remains byte-identical after planning');
     const overflow = async () => page.evaluate(() => {

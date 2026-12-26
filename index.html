@@ -26,14 +26,14 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="css/style.css?v=20261226232621">
-<link rel="stylesheet" href="css/recipePhoto.css?v=20261226232621">
-<link rel="stylesheet" href="css/cookJournal.css?v=20261226232621">
-<link rel="stylesheet" href="css/cookIngredients.css?v=20261226232621">
-<link rel="stylesheet" href="css/cookCompare.css?v=20261226232621">
-<link rel="stylesheet" href="css/recipeTrash.css?v=20261226232621">
-<link rel="stylesheet" href="css/recipeHome.css?v=20261226232621">
-<link rel="stylesheet" href="css/weeklyPlanner.css?v=20261226232621">
+<link rel="stylesheet" href="css/style.css?v=20261226235056">
+<link rel="stylesheet" href="css/recipePhoto.css?v=20261226235056">
+<link rel="stylesheet" href="css/cookJournal.css?v=20261226235056">
+<link rel="stylesheet" href="css/cookIngredients.css?v=20261226235056">
+<link rel="stylesheet" href="css/cookCompare.css?v=20261226235056">
+<link rel="stylesheet" href="css/recipeTrash.css?v=20261226235056">
+<link rel="stylesheet" href="css/recipeHome.css?v=20261226235056">
+<link rel="stylesheet" href="css/weeklyPlanner.css?v=20261226235056">
 </head>
 <body>
 
@@ -161,7 +161,7 @@
         <p class="recipe-notice hidden" id="recipeNotice" role="note"></p>
 
         <details class="detail-section nutrition-section" id="nutritionDetails">
-          <summary><h3>Пищевая ценность</h3></summary>
+          <summary><h3>Пищевая ценность исходного рецепта</h3></summary>
 
           <div class="nutrition-summary" id="nutritionSummary"></div>
 
@@ -241,7 +241,13 @@
               </table>
             </div>
             <p class="hint">Процент отходов можно поправить в таблице под свой продукт и разделку — он запомнится в этом рецепте.</p>
-            <button type="button" id="yieldToMenuBtn" class="btn btn-secondary btn-small"></button>
+            <h4 class="yield-nutrition-title">Пищевая ценность пересчитанной закладки</h4>
+            <div class="nutrition-summary" id="yieldNutritionSummary"></div>
+            <p class="hint nutrition-note hidden" id="yieldNutritionNote"></p>
+            <div class="yield-actions">
+              <button type="button" id="yieldCookBtn" class="btn btn-primary btn-small">Готовить эту закладку</button>
+              <button type="button" id="yieldToMenuBtn" class="btn btn-secondary btn-small"></button>
+            </div>
           </div>
           </details>
         </section>
@@ -899,44 +905,44 @@
 <datalist id="productCategoriesList"></datalist>
 <datalist id="recipeCategoriesList"></datalist>
 
-<script src="js/products.js?v=20261226232621"></script>
-<script src="js/store.js?v=20261226232621"></script>
-<script src="js/themes.js?v=20261226232621"></script>
-<script src="js/profiles.js?v=20261226232621"></script>
-<script src="js/merge.js?v=20261226232621"></script>
-<script src="js/sync.js?v=20261226232621"></script>
-<script src="js/nutrition.js?v=20261226232621"></script>
-<script src="js/recipes.js?v=20261226232621"></script>
-<script src="js/recipeTrash.js?v=20261226232621"></script>
-<script src="js/app.js?v=20261226232621"></script>
-<script src="js/stepsMeta.js?v=20261226232621"></script>
-<script src="js/recipeParts.js?v=20261226232621"></script>
-<script src="js/recipeDraft.js?v=20261226232621"></script>
-<script src="js/recipePhotoReader.js?v=20261226232621"></script>
-<script src="js/recipeLink.js?v=20261226232621"></script>
-<script src="js/recipePhotoApply.js?v=20261226232621"></script>
-<script src="js/recipeEntry.js?v=20261226232621"></script>
-<script src="js/recipeReviewDraft.js?v=20261226232621"></script>
-<script src="js/recipePhoto.js?v=20261226232621"></script>
-<script src="js/recipesUi.js?v=20261226232621"></script>
-<script src="js/yieldUi.js?v=20261226232621"></script>
-<script src="js/productsUi.js?v=20261226232621"></script>
-<script src="js/tinctureCalc.js?v=20261226232621"></script>
-<script src="js/tinctureUi.js?v=20261226232621"></script>
-<script src="js/canningData.js?v=20261226232621"></script>
-<script src="js/canningCalc.js?v=20261226232621"></script>
-<script src="js/canningUi.js?v=20261226232621"></script>
-<script src="js/timers.js?v=20261226232621"></script>
-<script src="js/voice.js?v=20261226232621"></script>
-<script src="js/cookMode.js?v=20261226232621"></script>
-<script src="js/cookJournal.js?v=20261226232621"></script>
-<script src="js/cookPhotos.js?v=20261226232621"></script>
-<script src="js/cookIngredients.js?v=20261226232621"></script>
-<script src="js/mobile.js?v=20261226232621"></script>
-<script src="js/menuUi.js?v=20261226232621"></script>
-<script src="js/recipeHome.js?v=20261226232621"></script>
-<script src="js/weeklyPlanner.js?v=20261226232621"></script>
-<script src="js/weeklyPlannerStore.js?v=20261226232621"></script>
-<script src="js/weeklyPlannerUi.js?v=20261226232621"></script>
+<script src="js/products.js?v=20261226235056"></script>
+<script src="js/store.js?v=20261226235056"></script>
+<script src="js/themes.js?v=20261226235056"></script>
+<script src="js/profiles.js?v=20261226235056"></script>
+<script src="js/merge.js?v=20261226235056"></script>
+<script src="js/sync.js?v=20261226235056"></script>
+<script src="js/nutrition.js?v=20261226235056"></script>
+<script src="js/recipes.js?v=20261226235056"></script>
+<script src="js/recipeTrash.js?v=20261226235056"></script>
+<script src="js/app.js?v=20261226235056"></script>
+<script src="js/stepsMeta.js?v=20261226235056"></script>
+<script src="js/recipeParts.js?v=20261226235056"></script>
+<script src="js/recipeDraft.js?v=20261226235056"></script>
+<script src="js/recipePhotoReader.js?v=20261226235056"></script>
+<script src="js/recipeLink.js?v=20261226235056"></script>
+<script src="js/recipePhotoApply.js?v=20261226235056"></script>
+<script src="js/recipeEntry.js?v=20261226235056"></script>
+<script src="js/recipeReviewDraft.js?v=20261226235056"></script>
+<script src="js/recipePhoto.js?v=20261226235056"></script>
+<script src="js/recipesUi.js?v=20261226235056"></script>
+<script src="js/yieldUi.js?v=20261226235056"></script>
+<script src="js/productsUi.js?v=20261226235056"></script>
+<script src="js/tinctureCalc.js?v=20261226235056"></script>
+<script src="js/tinctureUi.js?v=20261226235056"></script>
+<script src="js/canningData.js?v=20261226235056"></script>
+<script src="js/canningCalc.js?v=20261226235056"></script>
+<script src="js/canningUi.js?v=20261226235056"></script>
+<script src="js/timers.js?v=20261226235056"></script>
+<script src="js/voice.js?v=20261226235056"></script>
+<script src="js/cookMode.js?v=20261226235056"></script>
+<script src="js/cookJournal.js?v=20261226235056"></script>
+<script src="js/cookPhotos.js?v=20261226235056"></script>
+<script src="js/cookIngredients.js?v=20261226235056"></script>
+<script src="js/mobile.js?v=20261226235056"></script>
+<script src="js/menuUi.js?v=20261226235056"></script>
+<script src="js/recipeHome.js?v=20261226235056"></script>
+<script src="js/weeklyPlanner.js?v=20261226235056"></script>
+<script src="js/weeklyPlannerStore.js?v=20261226235056"></script>
+<script src="js/weeklyPlannerUi.js?v=20261226235056"></script>
 </body>
 </html>

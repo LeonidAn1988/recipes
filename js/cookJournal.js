@@ -1,19 +1,32 @@
 // Секундомер ведёт один активный шаг. Фоновая вкладка и заблокированный
 // экран не прерывают отсчёт. Выход из режима готовки ставит его на паузу.
-function startCookSession(recipe) {
+function startCookSession(recipe, factor = 1) {
   const steps = (recipe.steps || []).map(({ image, ...step }) => step);
+  const scaled = factor > 0 && Number.isFinite(factor) && factor !== 1;
+  const plan = scaled ? scaleRecipe(recipe, factor) : recipe;
   return {
     id: newId("cook"), since: Date.now(), spent: Array(Math.max(1, steps.length)).fill(0),
-    steps, base: recipe.ingredients, baseYield: recipe.yieldGrams ?? null, ingredients: structuredClone(recipe.ingredients),
+    steps, base: structuredClone(recipe.ingredients), baseYield: recipe.yieldGrams ?? null,
+    ingredients: structuredClone(plan.ingredients),
+    ...(scaled ? { scaleFactor: factor, planned: structuredClone(plan.ingredients),
+      plannedServings: parseServings(recipe.servings) * factor || null,
+      baseServings: parseServings(recipe.servings) || null } : {}),
     used: {}
   };
+}
+
+function validCookPlan(run) {
+  if (run.scaleFactor == null) return true;
+  return Number.isFinite(run.scaleFactor) && run.scaleFactor > 0 && Array.isArray(run.planned) &&
+    [run.plannedServings, run.baseServings].every(n => n == null || Number.isFinite(n) && n > 0);
 }
 
 function validCookSession(run) {
   return run && typeof run.id === "string" && Array.isArray(run.spent) &&
     run.spent.every(t => Number.isFinite(t) && t >= 0) && (run.since === null || Number.isFinite(run.since)) &&
     Array.isArray(run.steps) && run.spent.length === Math.max(1, run.steps.length) &&
-    Array.isArray(run.base) && Array.isArray(run.ingredients) && run.used && typeof run.used === "object";
+    Array.isArray(run.base) && Array.isArray(run.ingredients) && validCookPlan(run) &&
+    run.used && typeof run.used === "object";
 }
 
 function cookDuration(ms) {
@@ -137,16 +150,44 @@ function cookPublicationBase(run) {
   return run.published || { ingredients: run.base, yieldGrams: run.baseYield };
 }
 
+// Рецепт в книге сохраняет свои исходные порции. Изменения в уменьшенной
+// или увеличенной готовке переносим на этот объём, сохраняя исходные
+// количества и метаданные строк, которые повар не изменял.
+function cookIngredientsForBook(run, recipe) {
+  if (!run.scaleFactor) return run.ingredients;
+  const portions = parseServings(recipe.servings);
+  const factor = run.plannedServings && portions ? portions / run.plannedServings : 1 / run.scaleFactor;
+  if (!(factor > 0) || !Number.isFinite(factor)) return null;
+  const restored = scaleRecipe({ ingredients: run.ingredients }, factor).ingredients;
+  const sameBase = factor === 1 / run.scaleFactor || portions === run.baseServings;
+  const planKeys = cookIngredientKeys(run.planned);
+  const keys = cookIngredientKeys(run.ingredients);
+  return restored.map((ingredient, i) => {
+    const index = planKeys.indexOf(keys[i]);
+    return sameBase && index >= 0 && run.base[index] &&
+      JSON.stringify(run.ingredients[i]) === JSON.stringify(run.planned[index])
+      ? structuredClone(run.base[index]) : ingredient;
+  });
+}
+
+function cookBookBaseMatches(recipe, run) {
+  return recipe && sameIngredientVersion(recipe, cookPublicationBase(run)) &&
+    (!run.scaleFactor || (parseServings(recipe.servings) || null) === run.baseServings);
+}
+
 function cookChangePanel(run) {
   const current = recipes.find(r => r.id === cook.recipe.id);
   const expected = cookPublicationBase(run);
-  const matches = current && sameCookIngredients(current.ingredients, run.ingredients);
-  const changes = ingredientChanges(matches ? run.base : expected.ingredients, run.ingredients);
+  const forBook = current && cookIngredientsForBook(run, current);
+  const matches = forBook && sameCookIngredients(current.ingredients, forBook);
+  const changes = ingredientChanges(run.planned || (matches ? run.base : expected.ingredients), run.ingredients);
   if (!changes.length) return "";
-  const conflict = !current || !sameIngredientVersion(current, expected);
+  const conflict = !forBook || !cookBookBaseMatches(current, run);
   const explanation = matches ? "Этот состав уже в книге." : conflict
     ? "Рецепт в книге изменился. После сохранения выберите нужный состав в дневнике."
-    : "В книге останется прежний состав. Если этот вариант лучше, его можно сделать основным.";
+    : run.scaleFactor
+      ? "Изменения относятся к этой готовке. При сохранении новой версии количества будут пересчитаны на исходный объём карточки."
+      : "В книге останется прежний состав. Если этот вариант лучше, его можно сделать основным.";
   return `<section class="cook-changes"><h3>Что изменилось</h3>${cookChangesHtml(changes)}
     <p class="hint">${explanation}</p>${matches || conflict ? "" :
       '<button class="btn btn-secondary" type="button" data-cook="publish">Сохранить как новую версию</button>'}</section>`;
@@ -154,12 +195,14 @@ function cookChangePanel(run) {
 
 // В книгу попадает только подтверждённая замена состава. Проверяем, что
 // после открытия экрана другая вкладка не обновила или не удалила рецепт.
-function makeCookVersion(expected, ingredients, yieldGrams = null) {
+function makeCookVersion(expected, ingredients, yieldGrams = null, scaled = false) {
   const note = expected.yieldGrams && !yieldGrams ? " Вес готового блюда понадобится измерить заново." : "";
-  if (!confirm(`Сделать этот состав основным в семейной книге? Предыдущую версию можно вернуть.${note}`)) return false;
+  const scaleNote = scaled ? " Количества пересчитаны на исходный объём карточки." : "";
+  if (!confirm(`Сделать этот состав основным в семейной книге? Предыдущую версию можно вернуть.${scaleNote}${note}`)) return false;
   const latest = readJson(STORAGE_KEYS.recipes, recipes);
   const current = latest.find(r => r.id === expected.id);
-  if (!current || !sameIngredientVersion(current, expected)) {
+  if (!current || !sameIngredientVersion(current, expected) ||
+      scaled && parseServings(current.servings) !== parseServings(expected.servings)) {
     alert("В книге уже другой состав. Откройте рецепт заново и сравните варианты в дневнике.");
     return false;
   }
@@ -177,14 +220,15 @@ function makeCookVersion(expected, ingredients, yieldGrams = null) {
 function publishCookIngredients(button) {
   const current = recipes.find(r => r.id === cook.recipe.id);
   const run = cook.review || cook.state.session;
-  if (!current || !sameIngredientVersion(current, cookPublicationBase(run))) {
+  if (!cookBookBaseMatches(current, run)) {
     alert("Состав в книге изменился. Сравните варианты в дневнике после готовки.");
     return;
   }
-  if (!makeCookVersion(current, run.ingredients)) return;
+  const ingredients = cookIngredientsForBook(run, current);
+  if (!ingredients || !makeCookVersion(current, ingredients, null, Boolean(run.scaleFactor))) return;
   if (!cook.editingResult) {
     const state = structuredClone(cook.state);
-    state.session.published = { ingredients: structuredClone(run.ingredients), yieldGrams: null };
+    state.session.published = { ingredients: structuredClone(ingredients), yieldGrams: null };
     commitCook(state);
   }
   button.closest(".cook-changes").querySelector(".hint").textContent = "Новая версия сохранена в семейной книге.";
@@ -207,7 +251,10 @@ function cookResult(state) {
   return {
     id: run.id, at: run.reviewAt, spent: run.spent, labels: run.steps.map(s => s.text),
     ingredients: run.ingredients,
-    base: run.base, baseYield: run.baseYield, published: run.published, ...run.feedback
+    base: run.base, baseYield: run.baseYield, published: run.published,
+    ...(run.scaleFactor ? { scaleFactor: run.scaleFactor, planned: run.planned,
+      plannedServings: run.plannedServings, baseServings: run.baseServings } : {}),
+    ...run.feedback
   };
 }
 
@@ -284,6 +331,7 @@ function renderCookResult() {
   const body = el("cookBody");
   body.innerHTML = `<section class="cook-result">
     <h2 tabindex="-1">Как получилось?</h2>
+    ${entry.scaleFactor ? `<p class="hint">${esc(cookPlanLabel(entry))}</p>` : ""}
     <div class="cook-report">Время готовки <strong>${cookDuration(totalCookTime(entry))}</strong></div>
     ${cookTimeDetails(entry)}
     ${cookChangePanel(entry)}
@@ -327,11 +375,20 @@ function cookIngredientsHtml(items, recipe) {
   }).join("")}</ul>`;
 }
 
+function cookPlanLabel(entry) {
+  if (!entry.scaleFactor) return "";
+  if (entry.plannedServings > 0) return `Расчёт на ${formatPortionCount(entry.plannedServings)} порц.`;
+  return `Закладка × ${formatAmount(entry.scaleFactor)}`;
+}
+
 function cookVersionLink(recipe, entry, kind) {
-  const current = kind === "version" ? sameIngredientVersion(recipe, entry) : sameCookIngredients(recipe.ingredients, entry.ingredients);
+  const ingredients = kind === "result" ? cookIngredientsForBook(entry, recipe) : entry.ingredients;
+  const current = kind === "version" ? sameIngredientVersion(recipe, entry)
+    : ingredients && sameCookIngredients(recipe.ingredients, ingredients);
   if (current) return '<p class="hint">Как в текущем рецепте</p>';
-  if (missingPortionStep(recipe, entry.ingredients)) return '<p class="hint">В рецепте изменились шаги. Перенесите нужные количества в редакторе.</p>';
-  const label = kind === "version" ? "Вернуть этот состав" : "Сделать основным в книге";
+  if (!ingredients || missingPortionStep(recipe, ingredients)) return '<p class="hint">В рецепте изменились шаги. Перенесите нужные количества в редакторе.</p>';
+  const label = kind === "version" ? "Вернуть этот состав" : entry.scaleFactor
+    ? "Сделать основным в пересчёте на объём карточки" : "Сделать основным в книге";
   return `<button type="button" class="btn btn-secondary" data-${kind}="${esc(entry.id)}">${label}</button>`;
 }
 
@@ -379,6 +436,9 @@ function cookComparisonHtml(recipe, entries, canRepeat) {
     ["Сочность", ...entries.map(entry => score(entry.juice))],
     ["Время", ...entries.map(entry => time(totalCookTime(entry)))]
   ];
+  if (entries.some(entry => entry.scaleFactor)) {
+    rows.push(["Закладка", ...entries.map(entry => cookPlanLabel(entry) || "По рецепту")]);
+  }
   const products = cookComparisonProducts(recipe, entries);
   const header = entries.map((entry, i) => `<th scope="col">${letters[i]}<span class="visually-hidden">, ${cookDate(entry.at)}</span></th>`).join("");
   const table = (label, data) => `<table aria-label="${label}">
@@ -461,7 +521,8 @@ function renderCookHistory(recipe) {
         <button type="button" class="cook-link" data-rate="${esc(entry.id)}">Оценки и заметки</button>
         ${typeof cookPhotos === "undefined" ? "" : `<details class="cook-photo"><summary>Фото результата</summary></details>`}
         ${cookTimeDetails(entry)}
-        ${cookChangesHtml(ingredientChanges(entry.base, entry.ingredients))}
+        ${entry.scaleFactor ? `<p class="hint">${esc(cookPlanLabel(entry))}</p>` : ""}
+        ${cookChangesHtml(ingredientChanges(entry.planned || entry.base, entry.ingredients))}
         <details><summary>Состав этой готовки</summary>${cookIngredientsHtml(entry.ingredients, recipe)}
           ${cookVersionLink(recipe, entry, "result")}</details>
         ${canRepeat && !missingPortionStep(recipe,entry.ingredients) ? `<button type="button" class="btn btn-secondary" data-repeat="${esc(entry.id)}">Повторить с этим составом</button>` : ""}
@@ -497,7 +558,9 @@ function renderCookHistory(recipe) {
       return openCookMode(recipe, null, item);
     }
     if (rate) return openCookMode(recipe, item);
-    if (!makeCookVersion(recipe, item.ingredients, item.yieldGrams)) return;
+    const ingredients = result ? cookIngredientsForBook(item, recipe) : item.ingredients;
+    const scaled = Boolean(result && item.scaleFactor);
+    if (!ingredients || !makeCookVersion(recipe, ingredients, scaled ? null : item.yieldGrams, scaled)) return;
     renderRecipesView();
     el("cookHistory").querySelector(".cook-versions").open = true;
     el("cookHistory").querySelector(".cook-versions summary").focus();
@@ -544,10 +607,12 @@ function initCookBackup() {
         !score(entry.taste) || !score(entry.juice) || !text(entry.note) ||
         !bookList(entry.labels, text) ||
         !bookList(entry.spent, n => Number.isSafeInteger(n) && n >= 0) ||
-        entry.spent.length !== Math.max(1, entry.labels.length)) return false;
+        entry.spent.length !== Math.max(1, entry.labels.length) ||
+        !validCookPlan(entry)) return false;
     const at = new Date(entry.at).toISOString();
     return validIngredientHistory({ ingredientVersionId: "result", ingredientVersions: [
       { id: "base", at, ingredients: entry.base, yieldGrams: entry.baseYield },
+      ...(entry.scaleFactor ? [{ id: "plan", at, ingredients: entry.planned }] : []),
       { id: "result", at, ingredients: entry.ingredients }
     ] });
   }
@@ -561,9 +626,12 @@ function initCookBackup() {
 
   function cleanLog(log) {
     if (!bookRows(log, validEntry)) throw new Error("Повреждён дневник");
-    return log.map(({ id, at, spent, labels, ingredients, base, baseYield, taste, juice, note }) =>
+    return log.map(({ id, at, spent, labels, ingredients, base, baseYield, taste, juice, note,
+      scaleFactor, planned, baseServings, plannedServings }) =>
       ({ id, at, spent, labels, ingredients: ingredients.map(cleanIngredient),
-        base: base.map(cleanIngredient), baseYield, taste, juice, note }));
+        base: base.map(cleanIngredient), baseYield, taste, juice, note,
+        ...(scaleFactor ? { scaleFactor, planned: planned.map(cleanIngredient),
+          baseServings, plannedServings } : {}) }));
   }
 
   // В старой книге могло сохраниться «1/2» в самом количестве. Только
@@ -577,7 +645,8 @@ function initCookBackup() {
       if (!Number.isFinite(number)) return item;
       return { ...item, amount: number, sourceAmount: item.sourceAmount ?? amount };
     };
-    return { ...entry, base: entry.base.map(normalize), ingredients: entry.ingredients.map(normalize) };
+    return { ...entry, base: entry.base.map(normalize), ingredients: entry.ingredients.map(normalize),
+      ...(entry.scaleFactor ? { planned: entry.planned.map(normalize) } : {}) };
   }
 
   function makeBackup(owner) {

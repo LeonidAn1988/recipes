@@ -9,8 +9,8 @@ const context = vm.createContext({ console, structuredClone, localStorage: {
 } });
 vm.runInContext(['products', 'recipes', 'store', 'nutrition', 'weeklyPlanner'].map(name =>
   fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8')).join('\n') +
-  '\nthis.engine = weeklyPlanner; this.recipes = DEFAULT_RECIPES;', context);
-const { engine, recipes } = context;
+  '\nthis.engine = weeklyPlanner; this.recipes = DEFAULT_RECIPES; this.calculate = calcRecipe; this.scale = scaleRecipe;', context);
+const { engine, recipes, calculate, scale } = context;
 const plain = data => JSON.parse(JSON.stringify(data));
 const date = '2026-12-28';
 const ingredient = (product, amount = 100, unit = 'г', extra = {}) => ({ product, amount, unit, ...extra });
@@ -35,8 +35,134 @@ test('Каталог использует проверенный расчёт и
   assert.equal(items[1].nutrition.kcal, null);
   near(items[1].nutrition.fiber, 1.2);
   assert.equal(items[2].nutrition.fiber, null);
+  assert.equal(items[2].nutrition.known.kcal, null);
   assert.equal(items[3].baseServings, null);
   assert.equal(engine.catalog(recipes).length, recipes.length);
+});
+
+test('Для каждого встроенного рецепта недельный каталог сохраняет КБЖУ и волокна при пропорциональном пересчёте', () => {
+  const metrics = ['kcal', 'protein', 'fat', 'carbs', 'fiber'];
+  const items = engine.catalog(recipes);
+  assert.equal(items.length, recipes.length);
+  const scaledItems = engine.catalog(recipes.map(item => scale(item, 1.375)));
+  for (const [index, item] of items.entries()) {
+    const total = calculate(item.recipe).total;
+    const scaled = scaledItems[index];
+    assert.ok(item.nutrition.complete && item.nutrition.fiberComplete, item.title);
+    for (const metric of metrics) {
+      near(item.nutrition[metric], total.perServing[metric]);
+      near(scaled.nutrition[metric], item.nutrition[metric]);
+    }
+    near(scaled.baseServings, item.baseServings * 1.375);
+    for (const [ingredientIndex, ingredient] of item.ingredients.entries()) {
+      if (ingredient.byTaste) continue;
+      near(scaled.ingredients[ingredientIndex].grams, ingredient.grams * 1.375);
+      near(scaled.ingredients[ingredientIndex].grossGrams, ingredient.grossGrams * 1.375);
+    }
+  }
+});
+
+test('Все допустимые рецепты при добавлении, дробных порциях и общей партии правильно суммируют день, неделю и покупки', () => {
+  const metrics = ['kcal', 'protein', 'fat', 'carbs', 'fiber'];
+  let tested = 0;
+  for (const item of engine.catalog(recipes)) {
+    const meal = item.mealTypes[0];
+    if (!meal) continue;
+    const input = answers([member('a', { meals: [meal] }), member('b', { meals: [meal] })], { batchCooking: true, batchDays: 1, batchMeals: [meal] }, { meals: [meal] });
+    if (!engine.eligibility(input, [item.recipe])[0].meals[meal]) continue;
+    let plan = engine.generate(input, []);
+    plan = engine.addEntry(plan, plan.slots[0].id, item.id, { a: 0.75, b: 1.25 }, input, [item.recipe]);
+    assert.ok(plan, item.title);
+    plan = engine.addEntry(plan, plan.slots[1].id, item.id, { a: 1.5 }, input, [item.recipe]);
+    assert.ok(plan, item.title);
+    assert.equal(plan.batches.length, 1, item.title);
+    near(plan.batches[0].servings, 3.5);
+    const saved = plain(plan);
+    plan = engine.setPortions(plan, plan.slots[0].id, plan.slots[0].entries[0].id, { a: 0.25, b: 0.5 }, input, [item.recipe]);
+    assert.ok(plan, item.title);
+    near(plan.batches[0].servings, 2.25);
+    near(saved.batches[0].servings, 3.5);
+    const summary = engine.summarize(plan);
+    for (const metric of metrics) {
+      near(summary.days[0].peopleById.a.totals[metric], item.nutrition[metric] * 0.25);
+      near(summary.days[0].peopleById.b.totals[metric], item.nutrition[metric] * 0.5);
+      near(summary.days[1].peopleById.a.totals[metric], item.nutrition[metric] * 1.5);
+      near(summary.participants.a.weekly[metric], item.nutrition[metric] * 1.75);
+      near(summary.participants.b.weekly[metric], item.nutrition[metric] * 0.5);
+    }
+    const expected = new Map();
+    for (const ingredient of item.ingredients) {
+      if (ingredient.byTaste || /^вода$/i.test(ingredient.name)) continue;
+      if (!(ingredient.grossGrams > 0)) continue;
+      expected.set(ingredient.name, (expected.get(ingredient.name) || 0) + ingredient.grossGrams * 2.25 / item.baseServings);
+    }
+    for (const [name, grams] of expected) near(summary.shopping.find(row => row.name === name).requiredGrams, grams);
+    tested++;
+  }
+  assert.ok(tested >= 180, `Проверено допустимых блюд: ${tested}`);
+});
+
+test('Новая порция не использует устаревшую закладку и пищевую ценность, обновление сохраняет исторические партии', () => {
+  const original = recipe('x', [ingredient('Яблоко', 200, 'г', { waste: 0 })]);
+  const changed = recipe('x', [ingredient('Яблоко', 300, 'г', { waste: 0 })], { servings: 3 });
+  const input = oneDay(answers());
+  const initial = engine.generate(input, [original]);
+  // Имитируем смену справочного БЖУ/волокон без изменения измеренных ингредиентов.
+  const old = plain(initial);
+  old.batches[0].snapshot.nutrition.fiber = 99;
+  old.batches[0].snapshot.nutrition.known.fiber = 99;
+  assert.equal(engine.staleBatches(old, [original]).length, 1);
+  assert.ok(engine.check(old, input, [original]).issues.some(issue => issue.code === 'nutritionChanged' && issue.blocking));
+  assert.equal(engine.setPortions(old, first(old).id, first(old).entries[0].id, { a: 2 }, input, [original]), null);
+  const added = engine.addEntry(old, first(old).id, original.id, { a: 0.5 }, input, [original]);
+  assert.equal(added.batches.length, 2);
+  near(added.batches.find(batch => batch.id !== old.batches[0].id).snapshot.nutrition.fiber, 2.4);
+  near(engine.summarize(added).days[0].peopleById.a.totals.fiber, 100.2);
+  const refreshed = engine.refreshPlannedBatches(old, input, [changed]);
+  assert.equal(refreshed.batches[0].baseServings, 3);
+  near(engine.summarize(refreshed).days[0].peopleById.a.totals.fiber, 2.4);
+  near(engine.summarize(refreshed).shopping[0].requiredGrams, 100);
+  near(old.batches[0].snapshot.nutrition.fiber, 99);
+  assert.equal(engine.staleBatches(refreshed, [changed]).length, 0);
+  const historic = plain(old);
+  historic.batches[0].status = 'cooked';
+  historic.batches[0].actualServings = 2;
+  historic.batches[0].confirmedStorage = true;
+  historic.batches[0].availableUntil = date;
+  assert.equal(engine.refreshPlannedBatches(historic, input, [original]), null);
+  near(engine.summarize(historic).days[0].peopleById.a.totals.fiber, 99);
+
+  const mixedInput = answers();
+  const mixed = plain(engine.generate(mixedInput, [original]));
+  const cooked = mixed.batches[0];
+  cooked.status = 'cooked';
+  cooked.actualServings = 2;
+  cooked.confirmedStorage = true;
+  cooked.availableUntil = date;
+  cooked.snapshot.nutrition.fiber = 98;
+  mixed.batches[1].snapshot.nutrition.fiber = 99;
+  const savedCooked = plain(cooked);
+  const mixedRefresh = engine.refreshPlannedBatches(mixed, mixedInput, [original]);
+  assert.deepEqual(plain(mixedRefresh.batches[0]), savedCooked);
+  near(mixedRefresh.batches[1].snapshot.nutrition.fiber, 2.4);
+});
+
+test('Личные рецепты с килограммами и литрами используют одинаковый вес в расчёте и покупках, неизвестные не становятся нулём', () => {
+  const custom = recipe('custom', [ingredient('Яблоко', 0.5, 'кг', { waste: 0 }), ingredient('Молоко 2.5%', 0.2, 'л')]);
+  const item = engine.catalog([custom])[0];
+  const total = calculate(custom).total;
+  assert.equal(total.complete, true);
+  for (const [index, ingredient] of item.ingredients.entries()) near(ingredient.grams, calculate(custom).rows[index].grams);
+  const input = oneDay(answers());
+  const plan = engine.generate(input, [custom]);
+  const summary = engine.summarize(plan);
+  near(summary.shopping.find(row => row.name === 'Яблоко').requiredGrams, 250);
+  near(summary.participants.a.weekly.kcal, total.perServing.kcal);
+  const unknown = engine.generate(input, [recipe('unknown', [ingredient('Неизвестный состав')])]);
+  const missing = engine.summarize(unknown).participants.a.weekly;
+  assert.equal(missing.kcal, null);
+  assert.equal(missing.known.kcal, null);
+  assert.equal(engine.summarize(unknown).participants.a.average.known.kcal, null);
 });
 
 test('Участники получают общую партию и индивидуальные порции, отсутствие учитывается', () => {

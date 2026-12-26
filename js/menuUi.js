@@ -124,7 +124,8 @@ function initMenuUi() {
   more.type = "button";
   more.className = "btn btn-secondary hidden";
   more.addEventListener("click", () => {
-    if (selectedId) addRecipeToMenu(selectedId);
+    const recipe = recipes.find(r => r.id === selectedId);
+    if (recipe) addRecipeToMenu(recipe.id, recipeMenuServings(recipe));
   });
   el("addToMenuBtn").after(more);
 
@@ -220,31 +221,43 @@ function addRecipeToMenu(recipeId, servings) {
     updateMenuBadge();
     if (activeView === "recipes" && selectedId === recipeId) renderRecipeMenuAction(recipeId);
   }
-  announce(`В меню добавлено блюдо «${recipe.title}». Порций добавлено ${formatAmount(servings)}.`);
+  announce(`В меню добавлено блюдо «${recipe.title}». Порций добавлено ${formatPortionCount(servings)}.`);
   return true;
 }
 
 function menuPortions(count, adding = false) {
   const unit = Number.isInteger(count) ? plural(count, adding ? "порцию" : "порция", "порции", "порций") : "порции";
-  return `${formatAmount(count)} ${unit}`;
+  return `${formatPortionCount(count)} ${unit}`;
+}
+
+// Действия из карточки добавляют текущую пересчитанную закладку.
+// Без активного пересчёта по-прежнему добавляется исходная закладка.
+function recipeMenuServings(recipe, factor = activeYieldFactor(recipe)) {
+  const servings = parseServings(recipe.servings) || 1;
+  return factor === null ? servings : servings * factor;
 }
 
 function renderRecipeMenuAction(recipeId) {
+  const recipe = recipes.find(r => r.id === recipeId);
+  if (!recipe) return;
   const item = menuItems.find(i => i.recipeId === recipeId);
   const button = el("addToMenuBtn");
   const more = el("addMoreToMenuBtn");
   button.classList.toggle("in-menu", Boolean(item));
   more.classList.toggle("hidden", !item);
-  button.textContent = item ? `В меню ${menuPortions(item.servings)} · Открыть` : "В меню";
-  if (item) {
-    const recipe = recipes.find(r => r.id === recipeId);
-    more.textContent = `Добавить ещё ${menuPortions(parseServings(recipe.servings) || 1, true)}`;
-  }
+  const factor = activeYieldFactor(recipe);
+  const servings = recipeMenuServings(recipe, factor);
+  button.textContent = item ? `В меню ${menuPortions(item.servings)} · Открыть`
+    : factor !== null ? `В меню ${menuPortions(servings, true)}` : "В меню";
+  if (item) more.textContent = `Добавить ещё ${menuPortions(servings, true)}`;
 }
 
 function openOrAddRecipeMenu() {
-  if (!selectedId) return;
-  if (!menuItems.some(item => item.recipeId === selectedId)) return addRecipeToMenu(selectedId);
+  const recipe = recipes.find(r => r.id === selectedId);
+  if (!recipe) return;
+  if (!menuItems.some(item => item.recipeId === selectedId)) {
+    return addRecipeToMenu(recipe.id, recipeMenuServings(recipe));
+  }
   openMenuMode("today");
   el("menuRecipeSelect").value = selectedId;
   el("menuRecipeSelect").focus({ preventScroll: true });
@@ -436,6 +449,8 @@ function renderMenuItems(items, day) {
       selectedId = recipe.id;
       setView("recipes");
       openMobileDetail(origin);
+      const current = menuItems.find(i => i.recipeId === recipe.id);
+      if (current) setRecipeScaleForServings(recipe.id, current.servings);
     });
 
     const servingsInput = document.createElement("input");

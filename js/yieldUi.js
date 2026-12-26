@@ -34,6 +34,10 @@ function initYieldUi() {
     setIngredientWaste(Number(yieldState.base), e.target.value);
   });
   el("yieldToMenuBtn").addEventListener("click", addYieldToMenu);
+  el("yieldCookBtn").addEventListener("click", () => {
+    const recipe = yieldRecipe();
+    if (recipe && activeYieldFactor(recipe) !== null) openCookMode(recipe);
+  });
 }
 
 function yieldRecipe() {
@@ -52,6 +56,39 @@ function renderYield(recipe) {
   document.querySelectorAll('input[name="yieldState"]').forEach(r => { r.checked = r.value === yieldState.mode; });
   syncYieldControls();
   computeYield();
+}
+
+// Один коэффициент используется калькулятором, режимом готовки и меню.
+// Незаполненное/некорректное поле и другой выбранный рецепт не задают закладку.
+function activeYieldFactor(recipe, calculation = null) {
+  if (!recipe || recipe.id !== yieldState.recipeId || yieldState.base === null) return null;
+  const amount = Number(yieldState.amount);
+  if (!(amount > 0) || !Number.isFinite(amount)) return null;
+
+  const { rows, total } = calculation || calcRecipe(recipe);
+  const servings = parseServings(recipe.servings);
+  let factor;
+  if (yieldState.base === "servings") {
+    factor = amount / servings;
+  } else {
+    const base = yieldProducts(recipe, rows).find(product => product.key === yieldState.base);
+    if (!base) return null;
+    const have = amount * Number(yieldState.unit);
+    factor = have / (yieldState.mode === "gross" ? base.gross : base.grams);
+  }
+  return factor > 0 && Number.isFinite(factor * Math.max(1, total.grams, total.yieldGrams, servings))
+    ? factor : null;
+}
+
+// Открытие рецепта из недельного меню задаёт запланированную закладку.
+function setRecipeScaleForServings(recipeId, servings) {
+  const recipe = recipes.find(item => item.id === recipeId);
+  if (!recipe || recipeId !== selectedId || !(parseServings(recipe.servings) > 0) ||
+      !(servings > 0) || !Number.isFinite(servings)) return false;
+  yieldState = { recipeId, base: "servings", amount: String(servings), unit: "1000", mode: "gross" };
+  renderYield(recipe);
+  el("yieldDetails").open = true;
+  return activeYieldFactor(recipe) !== null;
 }
 
 // Запас продукта один на все шаги. Для расчёта до очистки складываем
@@ -118,6 +155,7 @@ function syncYieldControls() {
 
 function kg(grams) {
   if (grams >= 1000) return `${ruNum(grams / 1000, 2)} кг`;
+  if (grams > 0 && grams < 0.1) return `${grams.toLocaleString("ru-RU", { maximumSignificantDigits: 3 })} г`;
   return `${ruNum(grams, grams < 10 ? 1 : 0)} г`;
 }
 
@@ -126,20 +164,28 @@ function ruNum(n, digits = 1) {
 }
 
 // Количество в той мере, что и в рецепте: «3 шт (270 г)», «4,5 ст.л.».
-function scaledAmountLabel(ing, factor, netGrams, product) {
+function scaledAmountLabel(ing, factor, netGrams) {
   if (ing.unit === "по вкусу") return "по вкусу";
   const amount = (Number(ing.amount) || 0) * factor;
   if (!(amount > 0) || !ing.unit) return "не указано";
   if (netGrams <= 0) return `${formatAmount(amount)} ${ing.unit}`;
-  if (ing.unit === "г" || ing.unit === "мл") return formatQuantity(product, netGrams);
+  if (["г", "мл", "кг", "л"].includes(ing.unit)) {
+    const text = amount < 0.01 ? amount.toLocaleString("ru-RU", { maximumSignificantDigits: 3 })
+      : ruNum(amount, amount < 1 ? 3 : 2);
+    return `${text} ${ing.unit}`;
+  }
   return `${formatAmount(amount)} ${ing.unit} (${kg(netGrams)})`;
 }
 
 function computeYield({ amountsOnly = false } = {}) {
   const recipe = yieldRecipe();
   const resultEl = el("yieldResult");
-  if (!recipe || yieldState.base === null) {
+  const hideResult = () => {
     resultEl.classList.add("hidden");
+    if (recipe) renderRecipeMenuAction(recipe.id);
+  };
+  if (!recipe || yieldState.base === null) {
+    hideResult();
     return;
   }
 
@@ -152,7 +198,7 @@ function computeYield({ amountsOnly = false } = {}) {
   if (!byServings) {
     base = yieldProducts(recipe, rows).find(p => p.key === yieldState.base);
     if (!base) {
-      resultEl.classList.add("hidden");
+      hideResult();
       return;
     }
     // У повторяющихся продуктов отходы меняют в строках таблицы.
@@ -160,20 +206,18 @@ function computeYield({ amountsOnly = false } = {}) {
     el("yieldWaste").value = ingredientWaste(recipe.ingredients[Number(base.key)], base.product);
   }
 
-  if (!(amount > 0) || !Number.isFinite(amount)) {
-    resultEl.classList.add("hidden");
+  const factor = activeYieldFactor(recipe, { rows, total });
+  if (factor === null) {
+    hideResult();
     return;
   }
 
-  let factor;
   let summary;
   if (byServings) {
-    factor = amount / servings;
-    summary = `Порций — ${formatAmount(amount)}. Коэффициент к рецепту — ${ruNum(factor, 3)}.`;
+    summary = `Порций — ${formatPortionCount(amount)}. Коэффициент к рецепту — ${ruNum(factor, 3)}.`;
   } else {
     const waste = (1 - base.grams / base.gross) * 100;
     const have = amount * Number(yieldState.unit);
-    factor = have / (yieldState.mode === "gross" ? base.gross : base.grams);
     const net = factor * base.grams;
 
     summary = yieldState.mode === "gross" && waste > 0
@@ -182,12 +226,8 @@ function computeYield({ amountsOnly = false } = {}) {
     summary += `В рецепте ${kg(base.grams)}. Коэффициент к рецепту — ${ruNum(factor, 3)}.`;
     if (servings > 0) {
       const out = servings * factor;
-      summary += ` Порций ≈ ${formatAmount(out)}.`;
+      summary += ` Порций ≈ ${formatPortionCount(out)}.`;
     }
-  }
-  if (!(factor > 0) || !Number.isFinite(factor * Math.max(1, total.grams, total.yieldGrams, servings))) {
-    resultEl.classList.add("hidden");
-    return;
   }
   const missingWeights = rows.some((r, i) => !(r.grams > 0) && recipe.ingredients[i].unit !== "по вкусу");
   summary += missingWeights ? ` Учтённый вес — ${kg(total.grams * factor)}. Часть продуктов без веса.`
@@ -198,16 +238,53 @@ function computeYield({ amountsOnly = false } = {}) {
   el("yieldSummary").textContent = summary;
 
   renderYieldTable(recipe, rows, factor, base, amountsOnly);
+  renderYieldNutrition(recipe, factor);
 
   const btn = el("yieldToMenuBtn");
   btn.classList.toggle("hidden", !(servings > 0));
   btn.disabled = false;
   if (servings > 0) {
     const count = byServings ? amount : servings * factor;
-    btn.textContent = `Добавить в меню: ${formatAmount(count)} порц.`;
+    btn.textContent = `Добавить в меню: ${formatPortionCount(count)} порц.`;
     btn.dataset.servings = String(count);
   }
+  const state = cookState(recipe.id);
+  el("yieldCookBtn").textContent = !state.finished && (state.session || state.steps.length || state.ings.length)
+    ? "Продолжить начатую готовку" : "Готовить эту закладку";
   resultEl.classList.remove("hidden");
+  renderRecipeMenuAction(recipe.id);
+}
+
+function renderYieldNutrition(recipe, factor) {
+  const container = el("yieldNutritionSummary");
+  const note = el("yieldNutritionNote");
+  container.replaceChildren();
+  const { total } = calcRecipe(scaleRecipe(recipe, factor));
+  const partial = !total.complete && total.hasMeasuredIngredients && recipe.nutritionReview?.status !== "needs-review";
+  const columns = [
+    { data: total, title: "Вся пересчитанная закладка" },
+    { data: total.perServing, title: "На порцию" },
+    { data: total.per100g, title: "На 100 г" }
+  ];
+  columns.forEach(({ data, title }, index) => {
+    if (!data) return;
+    const showPartial = partial && (index !== 2 || total.yieldMeasured);
+    const showFiber = Number.isFinite(data.fiber) || data.fiberKnown > 0;
+    if (total.complete || showPartial || showFiber) {
+      container.appendChild(nutritionCard(showPartial ? `Учтено: ${title.toLowerCase()}` : title, data,
+        { fiberOnly: !total.complete && !showPartial }));
+    }
+  });
+  note.textContent = total.referenceInvalid
+    ? "Справочный расчёт готового компонента недоступен для этой закладки."
+    : !total.complete
+      ? "Пищевая ценность рассчитана частично. Проверьте данные в исходном рецепте."
+      : !total.fiberComplete
+        ? "Расчёт пищевых волокон неполный. Проверьте данные в исходном рецепте."
+      : total.yieldMeasured && factor !== 1
+        ? "Расчёт на 100 г учитывает пропорциональное изменение взвешенного выхода исходного блюда."
+        : "";
+  note.classList.toggle("hidden", !note.textContent);
 }
 
 function renderYieldTable(recipe, rows, factor, base, amountsOnly) {
@@ -219,7 +296,7 @@ function renderYieldTable(recipe, rows, factor, base, amountsOnly) {
     const product = findProduct(ing.product);
     const net = rows[i].grams * factor;
     const waste = ingredientWaste(ing, product);
-    const netText = scaledAmountLabel(ing, factor, net, product);
+    const netText = scaledAmountLabel(ing, factor, net);
     const grossText = net > 0 && waste > 0 ? formatQuantity(product, grossFromNet(net, waste)) : netText;
     const grossClass = "num" + (waste > 0 ? " yield-gross" : " muted");
 
@@ -296,7 +373,8 @@ function setIngredientWaste(index, value) {
 
 function addYieldToMenu() {
   const recipe = yieldRecipe();
-  const servings = Number(el("yieldToMenuBtn").dataset.servings);
+  const factor = activeYieldFactor(recipe);
+  const servings = factor === null ? 0 : parseServings(recipe.servings) * factor;
   if (!recipe || !(servings > 0)) return;
 
   if (!addRecipeToMenu(recipe.id, servings)) return;

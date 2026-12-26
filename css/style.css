@@ -1208,7 +1208,19 @@ a { color: var(--accent-ink); text-underline-offset: 0.15em; }
   margin: 0 0 0.8rem;
 }
 .yield-gross { font-weight: 600; }
-#yieldToMenuBtn { margin-top: 0.4rem; }
+.yield-nutrition-title { margin: 1.15rem 0 0.5rem; font-size: 1rem; }
+.yield-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+.yield-actions .btn { flex: 1 1 auto; min-height: 44px; }
+@media screen and (max-width: 760px) {
+  #yieldNutritionSummary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+  #yieldNutritionSummary .nutrition-card { padding: 0.7rem 0.85rem; }
+  #yieldNutritionSummary .nutrition-card:first-child { grid-column: 1 / -1; }
+  #yieldNutritionSummary .nutrition-card-title { font-size: 0.8rem; }
+  #yieldNutritionSummary .nutrition-kcal { font-size: 1.25rem; }
+}
+@media screen and (max-width: 374px) {
+  #yieldNutritionSummary { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ───────── Перетаскивание строк формы ───────── */
 
