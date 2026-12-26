@@ -18,7 +18,7 @@ const plan = (id = 'week') => ({ version: 1, id, startDate: date, createdAt: iso
   issues: [{ message: 'LOCAL-MEDICAL-ISSUE' }] });
 const stock = (id, amount = 100) => ({ id, product: 'Рис', amount, unit: 'г', updatedAt: iso });
 const price = id => ({ id, product: 'Рис', amount: 1000, unit: 'г', price: 250, date, updatedAt: iso });
-function cloud() {
+function cloud({ weakEtag = false } = {}) {
   const files = { 'recipes-book.json': { content: '{"legacy":true}' }, 'other.json': { content: '{"unchanged":1}' } };
   const requests = [];
   let revision = 0;
@@ -32,11 +32,12 @@ function cloud() {
         requests.push(body);
         assert.deepEqual(Object.keys(body), ['files']);
         assert.deepEqual(Object.keys(body.files), ['weekly-plans.json']);
-        if (options.headers['If-Match'] !== `rev-${revision}`) return { ok: false, status: 412 };
+        if (weakEtag && options.headers['If-Match'] !== undefined) return { ok: false, status: 400 };
+        if (!weakEtag && options.headers['If-Match'] !== `rev-${revision}`) return { ok: false, status: 412 };
         Object.assign(files, body.files);
         revision++;
       }
-      return { ok: true, status: 200, json: async () => ({ public: g.public, files: json(files) }), headers: { get: key => key === 'etag' ? `rev-${revision}` : null } };
+      return { ok: true, status: 200, json: async () => ({ public: g.public, files: json(files) }), headers: { get: key => key === 'etag' ? (weakEtag ? `W/"rev-${revision}"` : `rev-${revision}`) : null } };
     },
     weekly: () => JSON.parse(files['weekly-plans.json'].content),
     replaceWeekly(value) { files['weekly-plans.json'] = { content: JSON.stringify(value) }; revision++; }
@@ -264,4 +265,17 @@ test('в облаке сохраняется нейтральная метка �
   assert.equal(result.slots[0].needsReview, true);
   assert.deepEqual(json(result.slots[0].unresolved), []);
   assert.ok(!JSON.stringify(g.requests).includes('PRIVATE-REASON'));
+});
+
+
+test('слабый ETag GitHub не отправляется в If-Match, запись и слияние работают', async () => {
+  const g = cloud({ weakEtag: true }), a = device(g), b = device(g);
+  a.connect(); b.connect();
+  successful(a.store.savePlan(plan())); successful(await a.store.sync()); successful(await b.store.sync());
+  const edited = a.store.getState().plans[0]; edited.slots[0].entries[0].portions.m = 2;
+  successful(a.store.savePlan(edited)); successful(b.store.update({ stock: [stock('rice')] }));
+  successful(await a.store.sync()); successful(await b.store.sync()); successful(await a.store.sync());
+  assert.equal(g.weekly().shared.plans[0].batches[0].servings, 2);
+  assert.equal(g.weekly().shared.stock[0].id, 'rice');
+  assert.equal(g.files['recipes-book.json'].content, '{"legacy":true}');
 });

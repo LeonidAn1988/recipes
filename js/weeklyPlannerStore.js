@@ -631,11 +631,13 @@ const weeklyStore = (() => {
         write({ [META]: receiptMeta });
         const content = JSON.stringify({ format: FORMAT + "-sync", version: 1, revision,
           receipts: { ...latest.receipts, [writer]: revision }, shared: candidate });
-        // PATCH только одного файла: старая книга и прочие файлы Gist
-        // остаются вне этого запроса. При изменении ETag перечитываем облако.
+        // PATCH только одного файла: старая книга и прочие файлы Gist остаются
+        // вне запроса. GitHub возвращает слабый ETag W/…, который нельзя применять
+        // в If-Match. Для него остаются проверка ревизии и контроль доставки.
+        const strongEtag = latest.etag && !latest.etag.startsWith("W/") ? latest.etag : null;
         try {
           await github(connection, { method: "PATCH", body: JSON.stringify({ files: { [FILE]: { content } } }),
-            ...(latest.etag ? { headers: { "If-Match": latest.etag } } : {}) });
+            ...(strongEtag ? { headers: { "If-Match": strongEtag } } : {}) });
         } catch (error) {
           if (error.status === 409 || error.status === 412) continue;
           throw error;
