@@ -19,7 +19,7 @@ function openCookIngredientEditor(index = null) {
     <form novalidate>
       <h2 id="cookIngredientHeading" tabindex="-1" ${adding ? "" : "autofocus"}>${adding ? "Добавить продукт" : "Изменить продукт"}</h2>
       <label>Продукт
-        <input id="cookIngredientProduct" type="text" list="productsList" placeholder="Например, морковь"
+        <input id="cookIngredientProduct" type="text" placeholder="Например, морковь"
           required ${adding ? "autofocus" : ""} aria-describedby="cookProductError cookProductAdvice">
       </label>
       <p class="field-error" id="cookProductError" role="alert"></p>
@@ -64,6 +64,7 @@ function openCookIngredientEditor(index = null) {
   }
   product.value = original.product;
   amount.value = initialAmount;
+  const closeProductSuggestions = attachProductSuggestions(product);
   let previousUnit = "г";
   let previousAmount = "";
   let step = 1;
@@ -237,6 +238,7 @@ function openCookIngredientEditor(index = null) {
   dialog.addEventListener("keydown", e => e.stopPropagation());
   dialog.addEventListener("cancel", e => { e.preventDefault(); discard(); });
   dialog.addEventListener("close", () => {
+    closeProductSuggestions();
     dialog.remove();
     if (typeof overlayClosed === "function") overlayClosed();
   });

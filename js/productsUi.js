@@ -356,7 +356,7 @@ function handleProductSubmit(e) {
     el("productName").reportValidity();
     return;
   }
-  const existing = findProduct(name);
+  const existing = PRODUCTS.find(p => p.name === name);
   const editingBuiltin = !existing?.custom && name === el("productForm").dataset.builtinName;
   if (existing && name !== originalName && !editingBuiltin) {
     alert(`Продукт «${name}» уже есть в базе. Выберите другое название или откройте существующий продукт кнопкой «Изменить».`);
@@ -375,7 +375,7 @@ function handleProductSubmit(e) {
     gi: el("productNoGi").checked ? null : (el("productGi").value === "" ? null : Number(el("productGi").value)),
     units
   };
-  const previous = originalName ? findProduct(originalName) : existing;
+  const previous = originalName ? PRODUCTS.find(p => p.name === originalName) : existing;
   for (const [field, values] of [["Nutrition", ["kcal", "protein", "fat", "carbs"]], ["Fiber", ["fiber"]], ["Gi", ["gi"]]]) {
     const key = field.toLowerCase();
     const source = el(`product${field}Source`).value.trim();

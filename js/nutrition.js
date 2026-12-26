@@ -129,8 +129,33 @@ function massFactor(method, group, liquid, recipeHasLiquid) {
   return table[liquid ? "water" : group] ?? 1;
 }
 
+// Однозначные распространённые названия. Точное имя, в том числе личного
+// продукта, всегда имеет приоритет. Неспецифичная мука считается пшеничной
+// высшего сорта; в карточке показано, с какой записью выполнен расчёт.
+const INGREDIENT_PRODUCT_ALIASES = {
+  "яблоки": "Яблоко",
+  "геркулес": "Овсяные хлопья",
+  "мука": "Мука пшеничная в/с",
+  "рыба (камбала)": "Камбала",
+  "рыба (каамбала)": "Камбала",
+  "рыба камбала": "Камбала"
+};
+
+function normalizedProductName(name) {
+  return String(name ?? "").trim().toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ");
+}
+
 function findProduct(name) {
-  return PRODUCTS.find(p => p.name === name);
+  const exact = PRODUCTS.find(p => p.name === name);
+  if (exact) return exact;
+  const normalized = normalizedProductName(name);
+  if (!normalized) return undefined;
+  const matches = PRODUCTS.filter(p => normalizedProductName(p.name) === normalized);
+  if (matches.length) return matches.length === 1 ? matches[0] : undefined;
+  // Встречается ошибочный пробел внутри названия рыбы в скобках.
+  const fish = normalized.match(/^рыба\s*\(([^)]+)\)$/);
+  const alias = INGREDIENT_PRODUCT_ALIASES[normalized] || (fish && INGREDIENT_PRODUCT_ALIASES[`рыба (${fish[1].replace(/\s+/g, "")})`]);
+  return alias ? PRODUCTS.find(p => p.name === alias) : undefined;
 }
 
 function getUnitsForProduct(product) {
@@ -337,6 +362,7 @@ function calcRecipe(recipe) {
 
   total.raw = raw;
   total.method = method;
+  total.hasMeasuredIngredients = rows.some(r => r.known && r.grams > 0);
   // Неизвестный продукт или неуказанное количество не означают ноль калорий.
   // Черновики OCR также нельзя выдавать за проверенный полный расчёт.
   total.complete = rows.every((r, i) => r.known &&
@@ -361,6 +387,10 @@ function calcRecipe(recipe) {
     recipe.nutritionReview?.status !== "needs-review" ? fiberSum : null;
   total.fiberComplete = total.fiberKnown !== null && !total.fiberMissing.length;
   total.fiber = raw.fiber = total.fiberComplete ? fiberSum : null;
+  // Закладку можно показать отдельно даже для напитка, в котором часть
+  // ингредиентов процеживается. Это не состав готовой жидкости.
+  raw.fiberKnown = rows.some(r => r.fiber !== null) && Number.isFinite(fiberSum) ? fiberSum : null;
+  if (raw.fiberKnown !== null && !total.fiberMissing.length) raw.fiber = fiberSum;
 
   // Калорийность по Атуотеру — как перекрёстная проверка табличных значений.
   total.kcalAtwater = total.protein * KCAL_PER_G.protein

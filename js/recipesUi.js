@@ -485,26 +485,45 @@ function renderRecipeList() {
 function renderNutrition(total, recipe = null) {
   const summaryEl = el("nutritionSummary");
   summaryEl.innerHTML = "";
+  const reviewRequired = recipe?.nutritionReview?.status === "needs-review";
+  const showPartial = !total.complete && !reviewRequired && total.hasMeasuredIngredients;
+  const showDrinkInput = !total.complete && reviewRequired && recipe?.category === "Напитки" && total.hasMeasuredIngredients;
   const columns = [
-    { key: "perServing", label: total.servings > 0 ? `На порцию (${total.servings} шт.)` : "На порцию" },
-    { key: "per100g", label: recipe?.nutritionBasis === "raw-mix" ? "На 100 г сырой заготовки" : "На 100 г готового блюда" },
-    { key: "total", label: `Всё блюдо (${total.yieldMeasured ? "" : "≈ "}${Math.round(total.yieldGrams)} г)` }
+    { key: "perServing", label: total.servings > 0 ? `На порцию (${total.servings} шт.)` : "На порцию", partialLabel: "Учтено на порцию" },
+    { key: "per100g", label: recipe?.nutritionBasis === "raw-mix" ? "На 100 г сырой заготовки" : "На 100 г готового блюда", partialLabel: "Учтено на 100 г" },
+    { key: "total", label: `Всё блюдо (${total.yieldMeasured ? "" : "≈ "}${Math.round(total.yieldGrams)} г)`, partialLabel: "Учтено во всём блюде" }
   ];
   columns.forEach(col => {
     const data = col.key === "total" ? total : total[col.key];
-    if (!data || (!total.complete && !Number.isFinite(data.fiber) && !(data.fiberKnown > 0))) return;
-    summaryEl.appendChild(nutritionCard(col.label, data, { fiberOnly: !total.complete }));
+    if (!data) return;
+    const showPartialMacros = showPartial && (col.key !== "per100g" || total.yieldMeasured);
+    if (!total.complete && !showPartialMacros && !Number.isFinite(data.fiber) && !(data.fiberKnown > 0)) return;
+    summaryEl.appendChild(nutritionCard(showPartialMacros ? col.partialLabel : col.label,
+      data, { fiberOnly: !total.complete && !showPartialMacros }));
   });
+  if (showDrinkInput) {
+    const partialInput = total.missing.length > 0;
+    if (total.servings > 0) {
+      const inputPortion = Object.fromEntries(["kcal", "protein", "fat", "carbs", "fiber", "fiberKnown"].map(key =>
+        [key, Number.isFinite(total.raw[key]) ? total.raw[key] / total.servings : null]));
+      summaryEl.appendChild(nutritionCard(partialInput ? "Учтено в закладке на порцию" : "Закладка на порцию", inputPortion));
+    }
+    summaryEl.appendChild(nutritionCard(partialInput ? "Учтено в исходной закладке" : "Вся исходная закладка", total.raw));
+  }
 
   if (!total.complete) {
     const note = document.createElement("p");
     note.className = "hint nutrition-note";
     note.setAttribute("role", "status");
-    note.textContent = recipe?.nutritionReview?.status === "needs-review"
-      ? "Расчёт не показан: " + (recipe.nutritionReview.notes || []).join(" ")
-      : "Полный расчёт КБЖУ недоступен: проверьте продукты и количества ингредиентов. " +
-        "Неизвестные значения не равны нулю. Для импортированного черновика также нужна сверка с оригиналом.";
+    const missing = [...new Set(total.missing.map(ingredient => ingredient.product))];
+    note.textContent = reviewRequired
+      ? (showDrinkInput ? "Показан состав исходных продуктов. " : "Расчёт готового блюда требует проверки. ") +
+        (recipe.nutritionReview.notes || []).join(" ") + (missing.length ? ` Уточните продукт или количество: ${missing.join(", ")}.` : "")
+      : (showPartial ? "Показана пищевая ценность только учтённых ингредиентов. " : "Расчёт КБЖУ недоступен. ") +
+        (missing.length ? `Уточните продукт или количество: ${missing.join(", ")}. ` : "") +
+        (showPartial && !total.yieldMeasured ? "Для расчёта на 100 г нужен полный состав или взвешенный выход." : "");
     summaryEl.appendChild(note);
+    renderProductMatchesNote(summaryEl, recipe);
     renderFiberNote(summaryEl, total);
     el("giValue").textContent = "—";
     el("glValue").textContent = "—";
@@ -523,7 +542,9 @@ function renderNutrition(total, recipe = null) {
     : total.method === "raw"
       ? `Без тепловой обработки. ${total.yieldMeasured ? yieldText : ""}`.trim()
     : `${methodLabel(total.method)}: учтены потери при тепловой обработке — ${Math.round(total.raw.kcal - total.kcal)} ккал на всё блюдо. ${yieldText}`;
+  if (!total.servings) note.textContent += " Укажите число порций при редактировании рецепта, чтобы рассчитать пищевую ценность одной порции.";
   summaryEl.appendChild(note);
+  renderProductMatchesNote(summaryEl, recipe);
   renderFiberNote(summaryEl, total);
   const giMethodNote = document.createElement("p");
   giMethodNote.className = "hint nutrition-note";
@@ -565,6 +586,18 @@ function renderNutrition(total, recipe = null) {
   el("glNote").textContent = glPerServing === null
     ? (total.servings > 0 ? (Number.isFinite(knownGl) ? `учтена часть нагрузки (${Math.floor(total.giCoverage * 100)}% углеводов)` : "нет данных по ГИ") : "укажите число порций")
     : glCat.label;
+}
+
+function renderProductMatchesNote(container, recipe) {
+  const matches = [...new Set((recipe?.ingredients || []).map(ingredient => {
+    const product = findProduct(ingredient.product);
+    return product && product.name !== ingredient.product ? `${ingredient.product} — ${product.name}` : null;
+  }).filter(Boolean))];
+  if (!matches.length) return;
+  const note = document.createElement("p");
+  note.className = "hint nutrition-note";
+  note.textContent = `Для расчёта сопоставлены названия продуктов: ${matches.join("; ")}.`;
+  container.appendChild(note);
 }
 
 function fiberText(value) {
@@ -632,21 +665,22 @@ function renderIngredientsTable(recipe, rows, total) {
 
   recipe.ingredients.forEach((ing, i) => {
     const r = rows[i];
+    const nutritionKnown = !total.missing.includes(ing);
     const tr = buildRow([
       { text: ing.product },
       { text: ing.sourceAmount || (ing.unit === "по вкусу" ? "" : ing.amount == null ? "не указано" : formatAmount(Number(ing.amount) || 0)), cls: "num" },
       { text: ing.unit },
       { text: r.grams ? Math.round(r.grams) : "—", cls: "num" },
-      { text: r.known ? Math.round(r.kcal) : "—", cls: "num" },
-      { text: r.known ? fmt(r.protein) : "—", cls: "num" },
-      { text: r.known ? fmt(r.fat) : "—", cls: "num" },
-      { text: r.known ? fmt(r.carbs) : "—", cls: "num" },
+      { text: nutritionKnown ? Math.round(r.kcal) : "—", cls: "num" },
+      { text: nutritionKnown ? fmt(r.protein) : "—", cls: "num" },
+      { text: nutritionKnown ? fmt(r.fat) : "—", cls: "num" },
+      { text: nutritionKnown ? fmt(r.carbs) : "—", cls: "num" },
       { text: fiberText(r.fiber), cls: "num" },
       { text: r.gi ?? "—", cls: "num" }
     ]);
-    if (!r.known) {
+    if (!nutritionKnown) {
       tr.className = "row-unknown";
-      tr.title = "Продукта нет в базе — БЖУ и ГИ не учитываются. Добавьте его в разделе «Продукты».";
+      tr.title = !r.known ? "Продукта нет в базе. Добавьте его в разделе «Продукты»." : "Для расчёта требуется количество в известной единице измерения.";
     }
     tbody.appendChild(tr);
   });
@@ -1291,6 +1325,160 @@ function normalizeProductField(field) {
   }
 }
 
+let productSuggestionId = 0;
+let closeActiveProductSuggestions = null;
+
+// Одинаковый поиск в редакторе и во время готовки. Собственный список не
+// зависит от того, когда браузер обновляет и показывает нативный datalist.
+function attachProductSuggestions(input) {
+  const list = document.createElement("div");
+  list.id = "ingredient-suggestions-" + ++productSuggestionId;
+  list.className = "ingredient-suggestions";
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Подходящие продукты");
+  list.hidden = true;
+  input.after(list);
+  input.removeAttribute("list");
+  input.autocomplete = "off";
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", list.id);
+  input.setAttribute("aria-expanded", "false");
+
+  let matches = [], selected = -1, accepting = false;
+  const frame = input.closest(".modal-content");
+  const viewport = window.visualViewport;
+
+  // Список не сдвигает поля под пальцем и остаётся у поля при прокрутке.
+  function place() {
+    if (list.hidden) return;
+    if (!input.isConnected || document.activeElement !== input || !input.getClientRects().length) return close();
+    const gap = 4;
+    const bounds = frame?.getBoundingClientRect();
+    const top = Math.max(bounds?.top ?? 0, viewport?.offsetTop ?? 0) + gap;
+    let bottom = Math.min(bounds?.bottom ?? innerHeight,
+      (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight)) - gap;
+    const actions = frame?.querySelector(".modal-actions");
+    if (actions && ["sticky", "fixed"].includes(getComputedStyle(actions).position)) {
+      const actionsTop = actions.getBoundingClientRect().top;
+      if (actionsTop > top) bottom = Math.min(bottom, actionsTop - gap);
+    }
+    let rect = input.getBoundingClientRect();
+    // В альбомном положении над клавиатурой может быть только 108 px.
+    // При вводе оставляем место хотя бы для одной строки результата.
+    if (frame && Math.max(bottom - rect.bottom, rect.top - top) < 44 &&
+        bottom - top >= rect.height + 44 + gap) {
+      frame.scrollTop += rect.top - top;
+      rect = input.getBoundingClientRect();
+    }
+    const below = bottom - rect.bottom - gap;
+    const above = rect.top - top - gap;
+    const exactOnPhone = innerWidth <= 760 && findProduct(input.value)?.name === input.value;
+    const aboveInput = (below < 132 && above > below) || (exactOnPhone && above >= 88);
+    const height = Math.min(264, Math.max(0, aboveInput ? above : below));
+    list.style.width = rect.width + "px";
+    list.style.left = rect.left + "px";
+    list.style.maxHeight = height + "px";
+    list.style.top = (aboveInput ? rect.top - gap - list.offsetHeight : rect.bottom + gap) + "px";
+    list.style.visibility = height < 20 || rect.bottom < top || rect.top > bottom ? "hidden" : "visible";
+  }
+
+  function close() {
+    list.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    frame?.removeEventListener("scroll", place);
+    window.removeEventListener("resize", place);
+    viewport?.removeEventListener("resize", place);
+    viewport?.removeEventListener("scroll", place);
+    if (closeActiveProductSuggestions === close) closeActiveProductSuggestions = null;
+    selected = -1;
+  }
+
+  function refresh(force = false) {
+    if (accepting || input.readOnly || input.disabled || document.activeElement !== input) return;
+    const text = input.value.trim().replace(/\s+/g, " ");
+    const query = norm(text);
+    const resolved = findProduct(text)?.name;
+    if (!query) return close();
+    matches = PRODUCTS.map(product => {
+      const name = norm(product.name);
+      return { product, name, index: productMatchIndex(name, query) };
+    }).filter(match => match.index >= 0 || match.product.name === resolved)
+      .sort((a, b) => Number(b.product.name === resolved) - Number(a.product.name === resolved) ||
+        Number(b.name === query) - Number(a.name === query) ||
+        a.index - b.index || a.name.localeCompare(b.name, "ru")).slice(0, 10);
+    if (!matches.length || (!force && resolved === input.value && matches.length === 1)) return close();
+    if (closeActiveProductSuggestions !== close) {
+      closeActiveProductSuggestions?.();
+      closeActiveProductSuggestions = close;
+      frame?.addEventListener("scroll", place, { passive: true });
+      window.addEventListener("resize", place);
+      viewport?.addEventListener("resize", place);
+      viewport?.addEventListener("scroll", place);
+    }
+    selected = -1;
+    input.removeAttribute("aria-activedescendant");
+    list.replaceChildren(...matches.map((match, index) => {
+      const option = document.createElement("div");
+      option.id = `${list.id}-${index}`;
+      option.dataset.index = index;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      highlightMatch(option, match.product.name, query, match.index);
+      return option;
+    }));
+    list.hidden = false;
+    list.scrollTop = 0;
+    input.setAttribute("aria-expanded", "true");
+    place();
+    requestAnimationFrame(place);
+  }
+
+  function choose(index) {
+    if (!matches[index]) return;
+    accepting = true;
+    input.value = matches[index].product.name;
+    close();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    accepting = false;
+  }
+
+  input.addEventListener("input", event => { if (!event.isComposing) refresh(); });
+  input.addEventListener("compositionstart", close);
+  input.addEventListener("compositionend", () => refresh());
+  input.addEventListener("focus", () => { if (!findProduct(input.value)) refresh(); });
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (list.hidden && ["ArrowDown", "ArrowUp"].includes(event.key)) refresh(true);
+    if (list.hidden || !["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") return close();
+    if (event.key === "Enter") return selected < 0 ? close() : choose(selected);
+    const offset = event.key === "ArrowDown" ? 1 : -1;
+    if (selected < 0) selected = offset > 0 ? 0 : matches.length - 1;
+    else selected = (selected + offset + matches.length) % matches.length;
+    [...list.children].forEach((option, index) => option.setAttribute("aria-selected", String(index === selected)));
+    const option = list.children[selected];
+    input.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  });
+
+  // Клик по результату не закрывает клавиатуру, в том числе в WebKit.
+  // Касание с прокруткой списка остаётся обычным жестом.
+  list.addEventListener("mousedown", event => event.preventDefault());
+  list.addEventListener("click", event => {
+    const option = event.target.closest("[data-index]");
+    if (option) {
+      event.preventDefault();
+      choose(Number(option.dataset.index));
+    }
+  });
+  return close;
+}
+
 function ingredientStarted(row) {
   return row.querySelector(".ing-product").value.trim() ||
     row.querySelector(".ing-amount").value.trim() || row.querySelector(".ing-unit").value !== "г";
@@ -1303,7 +1491,6 @@ function addIngredientRow(ing = { product: "", amount: "", unit: "г" }) {
 
   const productInput = document.createElement("input");
   productInput.type = "text";
-  productInput.setAttribute("list", "productsList");
   productInput.className = "ing-product";
   productInput.value = ing.product;
   productInput.placeholder = "Например, Морковь";
@@ -1389,6 +1576,7 @@ function addIngredientRow(ing = { product: "", amount: "", unit: "г" }) {
   messages.className = "ingredient-messages";
   tr.appendChild(messages);
   el("formIngredients").appendChild(tr);
+  attachProductSuggestions(productInput);
   numberIngredients();
   return productInput;
 }
@@ -1695,6 +1883,7 @@ function renderTagSuggest() {
 }
 
 function closeRecipeModal() {
+  closeActiveProductSuggestions?.();
   el("recipeModal").classList.add("hidden");
 }
 

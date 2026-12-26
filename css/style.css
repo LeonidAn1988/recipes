@@ -2529,6 +2529,33 @@ body.cook-open .timer-bar { bottom: calc(var(--cook-nav-h, 0px) + 0.4rem); }
 #recipeForm .ingredient-field-label { font-weight: 600; font-size: 0.95rem; margin-bottom: 0; }
 #recipeForm .ing-amount, #recipeForm .ing-unit { padding-inline: 0.4rem; }
 #recipeForm .ing-amount:disabled { background: var(--surface-alt); }
+.ingredient-suggestions {
+  position: fixed;
+  z-index: 4;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.35;
+  scrollbar-color: var(--input-border) transparent;
+}
+.ingredient-suggestions[hidden] { display: none; }
+.ingredient-suggestions [role="option"] {
+  display: block;
+  min-height: 44px;
+  padding: 11px 12px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.ingredient-suggestions [role="option"] + [role="option"] { border-top: 1px solid var(--border); }
+.ingredient-suggestions [role="option"]:hover,
+.ingredient-suggestions [aria-selected="true"] { background: var(--surface-alt); color: var(--accent-ink); }
+.ingredient-suggestions mark { background: none; color: inherit; font-weight: 650; }
 #recipeForm .recipe-section > .btn { color: var(--accent-ink); font-weight: 600; }
 #recipeForm .step-row { padding: 0; border: 0; background: none; margin-block: 0.5rem 1rem; }
 #recipeForm .step-number { color: var(--text); font-size: 1rem; }

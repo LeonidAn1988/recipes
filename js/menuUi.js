@@ -268,6 +268,8 @@ function updateMenuBadge() {
 function calcMenu(planned = menuItems) {
   const items = [];
   const day = { kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, fiberKnown: 0, fiberComplete: true, gl: 0, glKnown: 0, complete: true };
+  const knownNutrition = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
+  let hasKnownNutrition = false;
   let carbsWithGi = 0;
   let giWeightedSum = 0;
   const shopping = new Map();
@@ -294,6 +296,11 @@ function calcMenu(planned = menuItems) {
       glKnown: total.glKnown === null ? null : total.glKnown * factor,
       gi: total.gi
     };
+    if (total.hasMeasuredIngredients && recipe.nutritionReview?.status !== "needs-review") {
+      scaled.knownNutrition = { kcal: scaled.kcal, protein: scaled.protein, fat: scaled.fat, carbs: scaled.carbs };
+      for (const key of Object.keys(knownNutrition)) knownNutrition[key] += scaled.knownNutrition[key];
+      hasKnownNutrition = true;
+    }
     if (!total.complete) day.complete = false;
 
     day.kcal += scaled.kcal;
@@ -346,6 +353,7 @@ function calcMenu(planned = menuItems) {
   day.giCoverage = day.carbs > 0 ? carbsWithGi / day.carbs : 0;
   if (day.carbs > 0 && carbsWithGi === 0) day.glKnown = null;
   day.fiberComplete = Number.isFinite(day.fiber);
+  day.knownNutrition = hasKnownNutrition ? knownNutrition : null;
   if (!day.fiberComplete) day.fiber = null;
   if (!Number.isFinite(day.fiberKnown)) day.fiberKnown = null;
 
@@ -486,8 +494,9 @@ function renderMenuItems(items, day) {
 }
 
 function menuNutrients(values) {
-  const cells = [Math.round(values.kcal), fmt(values.protein), fmt(values.fat), fmt(values.carbs)]
-    .map(text => ({ text: values.complete ? text : "—", cls: "num" }));
+  const macros = values.complete ? values : values.knownNutrition;
+  const cells = (macros ? [Math.round(macros.kcal), fmt(macros.protein), fmt(macros.fat), fmt(macros.carbs)] : ["—", "—", "—", "—"])
+    .map(text => ({ text: !values.complete && macros ? `Учтено ${text}` : text, cls: "num" }));
   const fiber = !Number.isFinite(values.fiber) && values.fiberKnown > 0
     ? `Учтено ${fiberText(values.fiberKnown)}` : fiberText(values.fiber);
   const gl = values.gl === null && Number.isFinite(values.glKnown) ? `Учтено ${fmt(values.glKnown)}` : fmt(values.gl);
@@ -508,10 +517,12 @@ function renderMenuSummary(day) {
   const wrap = el("menuSummary");
   wrap.innerHTML = "";
   if (!day.complete) {
-    wrap.appendChild(nutritionCard("Всего за день", day, { fiberOnly: true }));
+    wrap.appendChild(nutritionCard(day.knownNutrition ? "Учтено за день" : "Всего за день",
+      { ...day, ...day.knownNutrition }, { fiberOnly: !day.knownNutrition }));
     const note = document.createElement("p");
     note.className = "hint nutrition-note";
-    note.textContent = "КБЖУ и ГИ меню не рассчитаны: у одного или нескольких рецептов неполный состав или непроверенный импорт." +
+    note.textContent = (day.knownNutrition ? "КБЖУ учтены только по известным ингредиентам и проверенной закладке. В неполных строках показана учтённая часть. " : "КБЖУ меню не рассчитаны. ") +
+      "У одного или нескольких рецептов неполный состав или требуется проверка готового блюда. ГИ меню недоступен." +
       (!day.fiberComplete ? " Пищевые волокна учтены только по блюдам и ингредиентам с доступными данными." : "");
     wrap.appendChild(note);
     return;

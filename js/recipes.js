@@ -7157,3 +7157,352 @@ for (const recipe of CHILD_FISH_RECIPES) {
   STARTER_METHODS[recipe.id] = recipe.method;
 }
 DEFAULT_RECIPES.push(...CHILD_FISH_RECIPES);
+
+// В исходных англоязычных рецептах часть закладок была дана без массы.
+// Переводим их в граммы только у стартовых карточек, оставляя исходные
+// меры в примечаниях. USDA измеряет американскую чашку (около 237 мл);
+// канадские чашки 250 мл пересчитаны по объёму. Для фактического расчёта
+// пользователь может заменить приближённую массу на взвешенную.
+const STARTER_MEASURE_SOURCES = {
+  usda: { title: "USDA FoodData Central — бытовые меры, SR Legacy (food_portion.csv)", url: "https://fdc.nal.usda.gov/download-datasets/" },
+  king: { title: "King Arthur Baking — таблица весов ингредиентов", url: "https://www.kingarthurbaking.com/learn/ingredient-weight-chart" },
+  flour: { title: "Bob’s Red Mill — таблица веса муки", url: "https://www.bobsredmill.com/articles/bobs-red-mill-flour-weight-chart" },
+  oats: { title: "Quaker — ¼ чашки steel-cut oats, 40 г", url: "https://www.quakeroats.com/sites/quakeroats.com/themes/quakeroats/docs/emerging_oat_science.pdf#page=2" },
+  groats: { title: "Honeyville — цельный овёс, ¼ чашки 44 г", url: "https://shop.honeyville.com/whole-oat-groats.html" },
+  peppers: { title: "Foodimpex — печёный перец, 350 г без жидкости из банки 500 мл", url: "https://www.foodimpex.net/roasted-red-peppers/" },
+  beans: { title: "Manitoba Pulse & Soybean Growers / Pulse Canada — банка 398 мл ≈ 300 мл отцеженной фасоли", url: "https://www.manitobapulse.ca/wp-content/uploads/2016/07/Pulse-Beat-78_June-2016_WR.pdf#page=42" },
+  potato: { title: "USDA Food Buying Guide — выход очищенного картофеля", url: "https://foodbuyingguide.fns.usda.gov/files/Reports/USDA_FBG_Section2_Vegetables_YieldTable.pdf#page=33" },
+  chicken: { title: "USDA FoodData Central 171447 — 276 г съедобного сырого мяса и кожи из фунта целой курицы", url: "https://fdc.nal.usda.gov/food-details/171447/nutrients" },
+  leek: { title: "USDA FoodData Central 169246 — лук-порей, 89 г на растение, 6 г на ломтик", url: "https://fdc.nal.usda.gov/food-details/169246/nutrients" },
+  tuna: { title: "РИПИ — тест консервированного тунца, пример массы рыбы после слива", url: "https://www.ripi-test.ru/testy/1794-test-tunets-konservirovannyj" },
+  tunaLabel: { title: "Пример фасовки консервированного тунца: банка 185 г, рыба 130 г", url: "https://www.delikateska.ru/product/67941/amp" },
+  bacon: { title: "The Jolly Hog — пищевая упаковка бекона, ориентир 33 г на ломтик", url: "https://www.thejollyhog.com/wp-content/uploads/2025/05/Food-service-catalogue-website.pdf#page=7" },
+  squash: { title: "University of Rochester — тыква спагетти около 2 фунтов", url: "https://www.urmc.rochester.edu/news/publications/cooking-for-wellness/spaghetti-squash-primavera" },
+  squashYield: { title: "USDA Food Buying Guide — выход тыквы спагетти", url: "https://foodbuyingguide.fns.usda.gov/files/Reports/USDA_FBG_Section2_VegetablesYieldTable.pdf#page=40" },
+  vanilla: { title: "Queen — один стручок ванили, 2 г", url: "https://queen.com.au/products/queen-finest-vanilla-bean-pods-2pk/" },
+  labneh: { title: "Yaza — Plain Labneh, 2 ст. л. = 30 г", url: "https://yazafoods.com/plain-labneh.html" },
+  cashewPlain: { title: "UMass Chan — Creamy Cauliflower Parmesan Soup, вариант крема из кешью и воды без масла", url: "https://www.umassmed.edu/nutrition/ibd-aid/soups/creamy-cauliflower-parmesan-soup/" },
+  cashewCream: { title: "Bon Appétit — Cashew Cream, домашний крем из кешью, выход около двух чашек", url: "https://www.bonappetit.com/recipe/cashew-cream" }
+};
+
+// Масса 1 американской чашки, если в источнике задан объём. Ссылки на
+// конкретные записи FDC приведены в комментариях к переводам в карточке.
+const STARTER_CUP_MASS = {
+  "Кабачок очищенный без семян": [124, "usda", "FDC 169291, нарезанный кабачок как аналог"],
+  "Батат очищенный": [133, "usda", "FDC 168482, кубики сырого батата"],
+  "Лук зелёный белая часть": [100, "usda", "FDC 170005, нарезанный зелёный лук как аналог"],
+  "Перец сладкий запечённый": [135, "usda", "FDC 170110, полоски готового отцеженного перца как аналог"],
+  "Йогурт греческий 2%": [227, "king", "чашка натурального йогурта, густота зависит от марки"],
+  "Молоко": [244, "usda", "FDC 171267, молоко 2% как ориентир плотности"],
+  "Молоко миндальное": [240, "usda", "FDC 168751, напиток как аналог плотности; проверить марку"],
+  "Кефир из цельного молока": [243, "usda", "FDC 170904, кефир как аналог плотности"],
+  "Бульон куриный костный": [240, "usda", "FDC 172884, домашний куриный бульон"],
+  "Майонез": [220, "usda", "FDC 171009, готовый майонез"],
+  "Миндальная мука": [112, "flour", "таблица Bob’s, плотность зависит от помола"],
+  "Перец болгарский": [149, "usda", "FDC 170108, нарезанный красный сладкий перец"],
+  "Финики": [147, "usda", "FDC 171726, финики без косточек, нарезанные"],
+  "Грецкий орех": [117, "usda", "FDC 170187, рубленый орех"],
+  "Морковь": [122, "usda", "FDC 170393, ломтики моркови"],
+  "Шампиньоны": [70, "usda", "FDC 169251, нарезанные грибы"],
+  "Макароны (сухие)": [81, "usda", "FDC 168927, сухие фарфалле из исходной рецептуры"],
+  "Лабне": [240, "labneh", "2 столовые ложки натурального лабне = 30 г, густота зависит от марки"],
+  "Сыр пармезан": [100, "usda", "FDC 171247, тёртый пармезан"],
+  "Тахини": [128 * 2, "king", "паста тахини"],
+  "Овёс дроблёный": [160, "oats", "4 × 40 г сухих steel-cut oats"],
+  "Лук репчатый": [160, "usda", "FDC 170000, нарезанный лук"],
+  "Апельсиновая цедра": [6 * 16, "usda", "FDC 169103, 6 г на столовую ложку"],
+  "Йогурт греческий натуральный": [227, "king", "чашка натурального йогурта, густота зависит от марки"],
+  "Крем из кешью": [273, "cashewCream", "масса домашней закладки около 546 г, заявленный выход около двух чашек; густота зависит от приготовления"],
+  "Кешью": [113, "king", "цельные кешью"],
+  "Миндальное молоко без сахара ванильное": [240, "usda", "FDC 168751, ванильный напиток как аналог плотности"],
+  "Лёд": [150, null, "приблизительная масса неплотно уложенных кубиков; взвесить фактическую"],
+  "Овсяная крупа": [176, "groats", "1 чашка цельной крупы до измельчения (4 × 44 г)"],
+  "Выдержанный сыр": [100, "usda", "FDC 171247, тёртый выдержанный твёрдый сыр как аналог"],
+  "Сыр пекорино": [100, "usda", "FDC 171247, тёртый твёрдый сыр как аналог для стружки"],
+  "Сахар коричневый": [220, "usda", "FDC 168833, уплотнённая чашка"],
+  "Бульон куриный или овощной малосолёный": [240, "usda", "FDC 172884, бульон как ориентир плотности"],
+  "Вино Марсала сладкое": [236, "usda", "FDC 173176, 29,5 г на fl oz десертного вина"],
+};
+
+// Массы нестандартных ложек, штук, долек, упаковок и мер жидкости.
+// Для «банка X мл» сначала учитываем съедобную массу после слива, а не
+// приравниваем массу всей банки к её объёму.
+const STARTER_EXPLICIT_MASS = {
+  "Кленовый сироп|ч.л. (масса не указана)": [20 / 3, "usda", "FDC 169661, 20 г в столовой ложке"],
+  "Соус томатный|мл": [245 / 237, "usda", "FDC 169074, 245 г на чашку"],
+  "Пита|шт (масса не указана)": [60, "usda", "FDC 174915, крупная пита диаметром 16,5 см"],
+  "Куркума|щепотка (масса не указана)": [0.4, null, "принята небольшая щепотка около ⅛ чайной ложки"],
+  "Кардамон молотый|щепотка (масса не указана)": [0.25, null, "принята небольшая щепотка около ⅛ чайной ложки"],
+  "Розовая вода|ч.л. (масса не указана)": [5, null, "водный ароматизатор, плотность принята 1 г/мл"],
+  "Лёд|кубик": [15, null, "для оценки принят кубик из 15 мл воды; размер формы проверить"],
+  "Мандарин|долька (масса не указана)": [8.8, "usda", "FDC 169105, плод 88 г, ориентир 10 долек на плод"],
+  "Сок из консервированных мандаринов|ст.л. (масса не указана)": [15, null, "плотность жидкой заливки принята около 1 г/мл"],
+  "Апельсиновый сок без мякоти|мл": [248 / 237, "usda", "FDC 169098, 248 г на чашку сока"],
+  "Сельдерей стеблевой|стебель (масса не указана)": [40, "usda", "FDC 169988, средний стебель"],
+  "Курица целая|шт (масса не указана)": [920, "chicken", "FDC 171447, две половины курицы по 460 г без костей"],
+  "Бекон спинной без видимого жира|ломтик (масса не указана)": [30, "bacon", "из ломтика около 33 г принято 30 г после удаления видимого жира"],
+  "Картофель очищенный|шт (масса не указана)": [173, "potato", "FDC 170026: средний клубень 213 г, выход очищенного 81%"],
+  "Гвоздика|шт (масса не указана)": [0.15, null, "маленький целый бутон ориентировочно; специю вынимают после варки"],
+  "Джем без косточек|ст.л. (масса не указана)": [20, "usda", "FDC 169641, джем как аналог"],
+  "Перец сладкий запечённый|мл": [350 / 500, "peppers", "из банки 500 мл около 350 г сладкого перца без заливки"],
+  "Фасоль белая консервированная (без жидкости)|мл": [230 / 398, "beans", "300 мл отцеженной фасоли около 230 г по FDC 175203"],
+  "Имбирь свежий|ст.л. (масса не указана)": [6, "usda", "FDC 169231, 2 г в чайной ложке"],
+  "Крахмал кукурузный|ч.л. (масса не указана)": [128 / 48, "usda", "FDC 169698, 128 г в американской чашке"],
+  "Сыр гауда|ломтик (масса не указана)": [25, "usda", "ориентир ломтика твёрдого сыра, FDC 170899 (19–28 г)"],
+  "Семена чиа|ч.л. (масса не указана)": [37 / 12, "king", "¼ чашки семян 37 г"],
+  "Йогурт греческий натуральный|ст.л. (масса не указана)": [227 / 16, "king", "227 г на чашку натурального йогурта"],
+  "Кокосовая стружка|ст.л. (масса не указана)": [53 / 16, "king", "чашка несладкой стружки 53 г"],
+  "Шоколадные капли|ст.л. (масса не указана)": [168 / 16, "usda", "FDC 167976, чашка капель 168 г"],
+  "Миндаль рубленый|ст.л. (масса не указана)": [108 / 16, "usda", "FDC 170567, чашка нарезанного миндаля 108 г"],
+  "Рыбное филе|шт (масса не указана)": [156, null, "исходный рецепт: 5–6 oz на филе; расчёт по середине диапазона"],
+  "Тимьян свежий|веточка (масса не указана)": [0.5, null, "небольшая веточка, ориентировочная масса"],
+  "Кориандр свежий|ст.л. (масса не указана)": [1, "usda", "FDC 169997, 4 г на четверть чашки"],
+  "Батат|шт (масса не указана)": [130, "usda", "FDC 168482, средний сырой клубень"],
+  "Куриная печень|шт (масса не указана)": [44, "usda", "FDC 171060, одна печень"],
+  "Уксус|ст.л. (масса не указана)": [14.9, "usda", "FDC 172237, столовый уксус"],
+  "Тимьян свежий|ст.л. (масса не указана)": [2.4, "usda", "FDC 173470, 0,8 г в чайной ложке"],
+  "Лук зелёный|шт (масса не указана)": [15, "usda", "FDC 170005, средний стебель"],
+  "Цветная капуста|шт (масса не указана)": [588, "usda", "FDC 169986, средний кочан"],
+  "Свёкла жёлтая|шт (масса не указана)": [82, "usda", "FDC 169145, средняя свёкла как аналог"],
+  "Лук красный|шт (масса не указана)": [110, "usda", "FDC 170000, средняя луковица"],
+  "Имбирь свежий|кусочек 2,5 см (масса не указана)": [6.6, "usda", "FDC 169231, ориентир три ломтика по 2,2 г"],
+  "Шпинат|горсть (масса не указана)": [30, "usda", "FDC 168462, ориентир одна чашка сырых листьев"],
+  "Нут консервированный (без жидкости)|банка (масса не указана)": [254, "usda", "FDC 173801, банка после слива и промывки"],
+  "Тыква спагетти|шт (масса не указана)": [800, "squash", "небольшой плод около 2 фунтов, масса после удаления семян ≈ 89% по Food Buying Guide; взвесить фактическую мякоть"],
+  "Ваниль|стручок": [2, "vanilla", "вес целого стручка, в блюдо идут выскобленные семена; расчёт ориентировочно учитывает верхнюю массу"],
+  "Персик|шт (масса не указана)": [150, "usda", "FDC 169928, средний персик"],
+  "Йогурт натуральный|ст.л. (масса не указана)": [245 / 16, "usda", "FDC 171284, 245 г на чашку"],
+  "Проростки маша или нута|ст.л. (масса не указана)": [104 / 16, "usda", "FDC 169957, проростки маша"],
+  "Баба гануш (паста из баклажана)|ст.л. (масса не указана)": [15, null, "ориентир 15 г густой пасты на ложку"],
+  "Грецкий орех|шт (масса не указана)": [28.35 / 7, "usda", "FDC 170187, 14 половинок в унции"],
+  "Укроп|ст.л. (масса не указана)": [1, null, "ориентировочная масса ложки свежей рубленой зелени"],
+  "Грецкий орех|ст.л. (масса не указана)": [117 / 16, "usda", "FDC 170187, чашка рубленого ореха 117 г"],
+  "Чеснок|ст.л. (масса не указана)": [8.4, "usda", "FDC 169230, 2,8 г в чайной ложке"],
+  "Базилик свежий|ч.л. (масса не указана)": [5.3 / 6, "usda", "FDC 172232, 5,3 г на две столовые ложки"],
+  "Петрушка|ч.л. (масса не указана)": [3.8 / 3, "usda", "FDC 170416, 3,8 г в столовой ложке"],
+  "Тархун свежий|ч.л. (масса не указана)": [0.8, null, "ориентировочная масса ложки свежей рубленой зелени"],
+};
+
+// В отдельных исходных рецептах явно выбрана другая нарезка или размер.
+const STARTER_MEASURE_OVERRIDES = {
+  "crohn-clinical-77593c8d19bbc1-v1": { "Кабачок очищенный без семян": [136, "king", "натёртый кабачок, середина диапазона 121–150 г на чашку"] },
+  "crohn-clinical-073bc74978d3e6-v1": { "Тунец консервированный": [130 / 185, "tuna", "источник указывает две банки по 165 г с заливкой и требует слить жидкость; ориентир по фасовке 185 г с 130 г рыбы. Взвесьте фактический вес после слива"] },
+  "crohn-university-9ae8a7d469149a-v1": { "Курица целая": [276 / 453.59237, "chicken", "USDA FDC 171447: исходная тушка 3,5 фунта с костями; выход сырого мяса с кожей 276 г из 1 фунта тушки. В расчёте только съедобная масса; готовить целую тушку по исходному рецепту"] },
+  "crohn-university-240d39c1984e92-v1": {
+    "Лук-порей": [89 / 6, "leek", "источник указывает один порей, FDC 169246 — 89 г на порей, ранее был вес одного ломтика"],
+    "Крем из кешью": [128 * 237 / 120, "cashewPlain", "UMass: 1 чашка кешью (около 137 г), ½ чашки воды (118,3 г), без масла и чеснока. Масса всей закладки до учёта воды после замачивания около 255 г; для половины чашки крема принят домашний ориентир 128 г. Выход и плотность не опубликованы; для точности взвесьте фактическую половину чашки готового крема", "Крем из кешью без масла"],
+  },
+  "crohn-university-c922d65daf0fbf-v1": { "Лук-порей": [89 / 6, "leek", "источник указывает один порей, FDC 169246 — 89 г на порей, ранее был вес одного ломтика"] },
+  "crohn-university-a487c59dd8b460-v1": {
+    "Лук-порей": [70 / 6, "leek", "источник указывает один небольшой порей; домашний ориентир 70 г, меньше стандартных 89 г по FDC 169246; ранее был вес одного ломтика"],
+    "Фасоль белая консервированная (без жидкости)": [230 / 398, "beans", "14-унциевая банка около 397 г вместе с жидкостью; ориентир по выходу типовой банки 398 мл — около 300 мл отцеженной фасоли, или 230 г по FDC 175203. Фактический выход зависит от марки"],
+  },
+  "crohn-university-b59387845f4aec-v1": { "Батат": [100, null, "маленький сырой клубень; ориентир меньше среднего 130 г"] },
+  "crohn-university-ddfa033a8f7953-v1": { "Батат": [100, null, "маленький сырой клубень; ориентир меньше среднего 130 г"] },
+};
+
+// Небольшие расчётные щепотки специй, когда оригинал пишет «по вкусу».
+// Для незаданных закладок масла и подачи применяем отдельные оценки ниже.
+const STARTER_SEASONING_MASS = {
+  "Перец чёрный молотый": 0.25,
+  "Мускатный орех": 0.2,
+  "Корица молотая": 0.4,
+  "Тимьян свежий": 1,
+  "Мята свежая": 1,
+  "Имбирь свежий": 2,
+  "Петрушка": 5,
+};
+
+function saveStarterNutritionChange(recipe) {
+  // Сопоставление store.js не должно затрагивать отредактированный состав
+  // или личные заметки. Предыдущие миграции по другим карточкам сохраняем.
+  STARTER_RECIPE_PREVIOUS[recipe.id] ??= {
+    ingredients: recipe.ingredients,
+    steps: recipe.steps,
+    servings: recipe.servings,
+    notes: recipe.notes ?? null,
+    source: recipe.source ?? null,
+    nutritionReview: recipe.nutritionReview ?? null,
+    fiberReference: recipe.fiberReference ?? null,
+  };
+}
+
+function updateStarterMeasures(recipe) {
+  const changes = [];
+  const sourceKeys = new Set();
+  const round = value => Math.round(value * 10) / 10;
+  const next = recipe.ingredients.map(ingredient => {
+    const cup = ingredient.unit.match(/^чашка \((240|250) мл\)$/);
+    const override = STARTER_MEASURE_OVERRIDES[recipe.id]?.[ingredient.product];
+    const reference = override
+      || (cup ? STARTER_CUP_MASS[ingredient.product] : STARTER_EXPLICIT_MASS[`${ingredient.product}|${ingredient.unit}`]);
+    if (reference) {
+      const [factor, source, explanation, replacement] = reference;
+      const grams = round(ingredient.amount * factor * (cup ? Number(cup[1]) / 237 : 1));
+      if (grams <= 0) return ingredient;
+      if (override && ingredient.unit === "г") {
+        changes.push(`${ingredient.product}: прежний вес ${Number(ingredient.amount.toFixed(2))} г уточнён до ${grams} г (${explanation}).`);
+      } else {
+        changes.push(`${ingredient.product}: ${Number(ingredient.amount.toFixed(2))} ${ingredient.unit} ≈ ${grams} г (${explanation}).`);
+      }
+      if (source) sourceKeys.add(source);
+      if (ingredient.product === "Тыква спагетти") sourceKeys.add("squashYield");
+      if (source === "tuna") sourceKeys.add("tunaLabel");
+      const counted = { ...ingredient, product: replacement || ingredient.product, amount: grams, unit: "г" };
+      // В книге количество нетто, а в покупках нужен ориентир брутто.
+      // Оба коэффициента также учитывают кости или заливку по тем же
+      // справочным выходам, которые использованы для расчётной массы.
+      if (source === "chicken") counted.waste = round((1 - 276 / 453.59237) * 100);
+      if (source === "beans") counted.waste = round((1 - 230 / 398) * 100);
+      return counted;
+    }
+    const seasoning = ingredient.unit === "по вкусу" && STARTER_SEASONING_MASS[ingredient.product];
+    if (seasoning) {
+      changes.push(`${ingredient.product}: по вкусу; небольшая расчётная закладка ${seasoning} г на весь рецепт, корректировать при приготовлении.`);
+      return { ...ingredient, amount: seasoning, unit: "г" };
+    }
+    return ingredient;
+  });
+  if (!changes.length) return;
+  saveStarterNutritionChange(recipe);
+  recipe.ingredients = next;
+  recipe.notes = (recipe.notes || "").replace("Часть продуктов или их мер отсутствует в справочнике. Для точного расчёта взвесьте ингредиенты; отсутствующие значения не считаются нулём.", "").trim();
+  recipe.notes += ` Расчётные массы: ${changes.join(" ")} Оценки бытовых мер следует заменить фактическим чистым весом.`;
+  if (next.some(ingredient => ingredient.unit === "для подачи" || ingredient.unit === "по вкусу" && ingredient.product !== "Соль")) {
+    recipe.notes += " Остальные компоненты без установленного количества необходимо взвесить для полного расчёта.";
+  }
+  if (Array.isArray(recipe.source)) {
+    recipe.source = [...recipe.source, ...[...sourceKeys]
+      .map(key => STARTER_MEASURE_SOURCES[key])
+      .filter(source => !recipe.source.some(existing => existing.url === source.url))];
+  }
+}
+
+for (const recipe of DEFAULT_RECIPES) updateStarterMeasures(recipe);
+
+// Домашние стартовые количества на весь рецепт там, где автор указал
+// компонент, но не его массу. Это редактируемые расчётные допущения,
+// а не опубликованные дозировки. Масло для фритюра сюда не входит:
+// невозможно установить его поглощение продуктом из исходной карточки.
+const STARTER_HOUSEHOLD_AMOUNTS = {
+  "bulgur-pumpkin-agro-alliance-v1": { "Растительное масло": 15 },
+  "child-sweet-potato-hummus-usda-v1": { "Вода": 30 },
+  "crohn-clinical-0ed1123feaf3a8-v1": { "Хлеб на закваске": 180 },
+  "crohn-clinical-bef035f2b20a90-v1": { "Лук зелёный": 15, "Рис белый варёный": 480 },
+  "crohn-clinical-cba39c76f0c90e-v1": { "Лук зелёный": 15, "Лапша рисовая": 500 },
+  "crohn-university-85cdab0a7d2e50-v1": { "Мёд": 7, "Йогурт натуральный": 15 },
+  "crohn-university-4c57e7d38d7486-v1": { "Рапсовое масло": 10 },
+  "crohn-university-401ac6e04b1204-v1": { "Банан": 118 },
+  "crohn-university-9ae8a7d469149a-v1": { "Оливковое масло": 15 },
+  "crohn-university-a708b77939db6d-v1": { "Острый соус": 5, "Сыр нежирный": 30 },
+  "crohn-university-76d7398efe06b3-v1": { "Йогурт натуральный": 120 },
+  "crohn-university-24af95e53bb148-v1": { "Оливковое масло": 5 },
+  "crohn-university-6a0d5908433a1b-v1": { "Масло авокадо": 5 },
+  "crohn-university-bf59ce48760fdb-v1": { "Рапсовое масло": 5, "Миндальная мука": 5 },
+  "crohn-university-ffd1c5d01a40ff-v1": { "Оливковое масло": 5 },
+  "crohn-foundation-7b67aa3301bb71-v1": { "Растительное масло": 15 },
+  "crohn-foundation-5197d9a71426e9-v1": { "Апельсин": 30 },
+  "crohn-foundation-3592a27fcc3486-v1": { "Мука пшеничная в/с": 15 },
+  "crohn-foundation-2f4b17932bce7c-v1": { "Салат листовой": 30 },
+  "crohn-foundation-d9391607c9ab75-v1": { "Лёд": 60 },
+  "crohn-foundation-15fa14d4907574-v1": { "Оливковое масло": 5 },
+  "crohn-foundation-713c70b92ca230-v1": { "Рапсовое масло": 5 },
+  "crohn-foundation-8c65609fcb1ad6-v1": { "Рапсовое масло": 5 },
+  "crohn-foundation-ec3d1a7d856f70-v1": { "Рапсовое масло": 5 },
+  "crohn-foundation-721a0b4c82112c-v1": { "Рапсовое масло": 10 },
+};
+
+const STARTER_ASSUMED_SERVINGS = {
+  "crohn-university-85cdab0a7d2e50-v1": ["1 расчётная порция", "одна небольшая миска"],
+  "crohn-university-401ac6e04b1204-v1": ["4 расчётные порции", "по четверти готовой закладки"],
+  "crohn-university-a708b77939db6d-v1": ["4 расчётные порции", "по четверти готовой закладки"],
+  "crohn-university-9295bbf36615db-v1": ["8 расчётных порций", "по восьмой части готового супа"],
+  "crohn-university-97e55e01bcb2cf-v1": ["3 расчётные порции", "выход по источнику 3 чашки, одна чашка на порцию"],
+  "crohn-university-6a0d5908433a1b-v1": ["3 расчётные порции", "выход по источнику около 6 оладий, по 2 оладьи"],
+  "crohn-university-65ccc33ae8070d-v1": ["2 расчётные порции", "выход по источнику 2 чашки, одна чашка на порцию"],
+  "crohn-university-bf59ce48760fdb-v1": ["8 расчётных порций", "по одному ломтику из восьми"],
+  "crohn-university-ffd1c5d01a40ff-v1": ["4 расчётные порции", "по четверти готовой закладки"],
+  "crohn-university-695d5acd6503c6-v1": ["5 расчётных порций", "выход по источнику около 10 фрикаделек, по 2 штуки"],
+  "crohn-university-b466a830e0836a-v1": ["4 расчётные порции", "по четверти готовой закладки"],
+  "crohn-university-a472674160bd4f-v1": ["4 расчётные порции", "по четверти готовой закладки"],
+  "crohn-university-c922d65daf0fbf-v1": ["4 расчётные порции", "по четверти готовой закладки"],
+  "crohn-foundation-2f4b17932bce7c-v1": ["1 расчётная порция", "одна миска из всей закладки"],
+  "crohn-foundation-43c6a5562fa1c7-v1": ["4 расчётные порции", "4 филе/стейка по источнику, по одному"],
+  "crohn-foundation-d9391607c9ab75-v1": ["1 расчётная порция", "один большой стакан"],
+};
+
+const STARTER_HOUSEHOLD_AMOUNT_NOTES = {
+  "crohn-clinical-0ed1123feaf3a8-v1": "Хлеб: по одному ломтику 30 г на порцию супа.",
+  "crohn-clinical-bef035f2b20a90-v1": "Рис: готовый отварной, по 80 г на порцию.",
+  "crohn-clinical-cba39c76f0c90e-v1": "Рисовая лапша: готовая отварная, по 125 г на порцию.",
+  "crohn-university-85cdab0a7d2e50-v1": "Мёд и йогурт необязательны и в оригинале могут заменять друг друга; оба включены в расчёт для выбранных масс. Если используете одну добавку, скорректируйте закладку.",
+  "crohn-university-401ac6e04b1204-v1": "Добавка банана необязательна; принято количество одного среднего банана без кожуры на всю закладку каши.",
+  "crohn-university-a708b77939db6d-v1": "Острый соус и сыр необязательны и учитываются только при их фактическом добавлении.",
+  "crohn-university-76d7398efe06b3-v1": "Йогурт необязателен; по столовой ложке около 15 г на порцию.",
+  "crohn-foundation-5197d9a71426e9-v1": "Апельсин для украшения учтён как съедобные дольки; при подаче без них скорректируйте закладку.",
+};
+
+function updateStarterHouseholdAmounts(recipe) {
+  const amounts = STARTER_HOUSEHOLD_AMOUNTS[recipe.id];
+  const servings = STARTER_ASSUMED_SERVINGS[recipe.id];
+  if (!amounts && !servings) return;
+  const changes = [];
+  const ingredients = recipe.ingredients.map(ingredient => {
+    const grams = amounts?.[ingredient.product];
+    if (!grams || !["по вкусу", "для подачи"].includes(ingredient.unit)) return ingredient;
+    changes.push(`${ingredient.product} — ${grams} г`);
+    return { ...ingredient, amount: grams, unit: "г" };
+  });
+  saveStarterNutritionChange(recipe);
+  recipe.ingredients = ingredients;
+  recipe.notes ||= "";
+  if (changes.length) {
+    recipe.notes = recipe.notes
+      .replace("Остальные компоненты без установленного количества необходимо взвесить для полного расчёта.", "")
+      .replace("Поэтому расчёт КБЖУ неполный;", "В первоначальной карточке расчёт КБЖУ был неполным;").trim();
+    recipe.notes += ` Домашние оценки для всей закладки (количества в источнике не заданы): ${changes.join("; ")}. Приготовьте с выбранным количеством либо измените массу по факту.`;
+    if (changes.some(change => /масло/i.test(change))) {
+      recipe.notes += " В исходную закладку включена вся масса добавленного масла; фактическое удержание зависит от приготовления.";
+    }
+    if (STARTER_HOUSEHOLD_AMOUNT_NOTES[recipe.id]) recipe.notes += ` ${STARTER_HOUSEHOLD_AMOUNT_NOTES[recipe.id]}`;
+    if (recipe.fiberReference) {
+      const { perServing, source } = recipe.fiberReference;
+      recipe.notes += ` Исходный опубликованный показатель — ${perServing} г пищевых волокон на порцию (${source}). Для домашней закладки с принятым количеством этих компонентов волокна рассчитываются по ингредиентам.`;
+      delete recipe.fiberReference;
+    }
+  }
+  if (servings && !recipe.servings) {
+    recipe.servings = servings[0];
+    recipe.notes = recipe.notes.replace("Число порций в источнике не задано. Ингредиенты можно пересчитывать по коэффициенту.", "").trim();
+    recipe.notes += ` Источник не задаёт число порций. Для расчёта принято ${servings[0]} (${servings[1]}); количество можно изменить. Это деление общей закладки для пересчёта пищевой ценности.`;
+  }
+  recipe.notes = recipe.notes.trim();
+}
+
+for (const recipe of DEFAULT_RECIPES) updateStarterHouseholdAmounts(recipe);
+
+const oatmealSoup = DEFAULT_RECIPES.find(recipe => recipe.id === "crohn-russia-996d8b2242701f-v1");
+if (oatmealSoup) {
+  saveStarterNutritionChange(oatmealSoup);
+  oatmealSoup.notes = oatmealSoup.notes.replace("Часть продуктов или их мер отсутствует в справочнике. ", "");
+}
+
+const friedChicken = DEFAULT_RECIPES.find(recipe => recipe.id === "seed-32");
+if (friedChicken) {
+  saveStarterNutritionChange(friedChicken);
+  friedChicken.notes = `${friedChicken.notes || ""} Для полного расчёта пищевой ценности жареной курицы нужно установить массу масла, поглощённого при жарке. Исходная карточка указывает масло для фритюра без количества; общий объём масла в посуде не равен съеденному.`.trim();
+}
+
+// Лимонад содержит выжатый сок, а не три целых съеденных лимона.
+// Настои/компоты после удаления ингредиентов остаются на проверке, так как
+// без анализа неизвестен переход нутриентов в процеженную жидкость.
+const lemonade = DEFAULT_RECIPES.find(recipe => recipe.id === "drink-lemonade-v1");
+if (lemonade) {
+  saveStarterNutritionChange(lemonade);
+  lemonade.ingredients = lemonade.ingredients.map(ingredient => ingredient.product === "Лимон"
+    ? { ...ingredient, product: "Лимонный сок", amount: 144, unit: "г" }
+    : ingredient);
+  lemonade.notes += " Расчётная закладка: USDA FDC 167747 — один лимон даёт примерно 48 г свежего сока, поэтому здесь 144 г сока из трёх лимонов; взвесьте фактический выход после отжима.";
+  lemonade.nutritionReview = { status: "reviewed", notes: ["Приблизительно по закладке выжатого лимонного сока, воды и сахара; размер и сочность лимонов влияют на массу сока. Лёд и газированная вода при подаче не включены."] };
+  lemonade.source = [...lemonade.source, { title: "USDA FoodData Central — Lemon juice, raw, масса сока из одного лимона", url: "https://fdc.nal.usda.gov/food-details/167747/nutrients" }];
+}

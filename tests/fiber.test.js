@@ -17,11 +17,11 @@ const sources = ["products", "recipes", "store", "nutrition", "menuUi"]
   .map(name => fs.readFileSync(path.join(__dirname, "..", "js", name + ".js"), "utf8")).join("\n");
 vm.runInContext(sources + `
   let recipes = DEFAULT_RECIPES;
-  this.api = { calcRecipe, calcMenu, isValidProduct, BUILTIN_PRODUCTS, DEFAULT_RECIPES };
+  this.api = { calcRecipe, calcMenu, isValidProduct, findProduct, BUILTIN_PRODUCTS, DEFAULT_RECIPES };
   this.setRecipes = value => { recipes = value; };
   this.setCustomProducts = value => { customProducts = value; PRODUCTS = buildProducts(); };
 `, context);
-const { calcRecipe, calcMenu, isValidProduct, BUILTIN_PRODUCTS, DEFAULT_RECIPES } = context.api;
+const { calcRecipe, calcMenu, isValidProduct, findProduct, BUILTIN_PRODUCTS, DEFAULT_RECIPES } = context.api;
 const ingredient = (product, amount, unit = "г", extra = {}) => ({ product, amount, unit, ...extra });
 const recipe = (id, ingredients, extra = {}) => ({ id, method: "boil", servings: "2", ingredients, ...extra });
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} != ${expected}`);
@@ -71,6 +71,34 @@ test("Меню масштабирует дробные порции и явно 
   context.setRecipes(DEFAULT_RECIPES);
 });
 
+test("Однозначные бытовые названия сопоставляются с продуктом, личное имя имеет приоритет", () => {
+  for (const [name, canonical] of [["Яблоки", "Яблоко"], ["Геркулес", "Овсяные хлопья"], ["Мука", "Мука пшеничная в/с"],
+    ["Рыба (ка амбала)", "Камбала"], ["  МОРКОВЬ ", "Морковь"]]) {
+    assert.equal(findProduct(name)?.name, canonical);
+    near(calcRecipe(recipe("alias", [ingredient(name, 100)])).total.fiber,
+      calcRecipe(recipe("canonical", [ingredient(canonical, 100)])).total.fiber);
+  }
+  assert.equal(findProduct("Непонятная рыба"), undefined);
+  context.setCustomProducts([{ name: "Геркулес", kcal: 200, protein: 10, fat: 5, carbs: 20, fiber: 5 }]);
+  assert.equal(findProduct("Геркулес").custom, true);
+  near(calcRecipe(recipe("custom alias", [ingredient("Геркулес", 100)])).total.fiber, 5);
+  context.setCustomProducts([]);
+});
+
+test("Неполный дневной расчёт учитывает только известные продукты, а процеживаемый настой хранит состав закладки отдельно", () => {
+  const fruit = recipe("fruit", [ingredient("Яблоко", 100)]);
+  const partial = recipe("partial", [ingredient("Яблоко", 100), ingredient("Неизвестный продукт", 100)]);
+  const infusion = recipe("infusion", [ingredient("Яблоко", 100), ingredient("Вода", 200)], { nutritionReview: { status: "needs-review" } });
+  const raw = calcRecipe(infusion).total;
+  assert.equal(raw.fiber, null);
+  near(raw.raw.fiber, 2.4);
+  context.setRecipes([fruit, partial, infusion]);
+  const day = calcMenu([{ recipeId: fruit.id, servings: 1 }, { recipeId: partial.id, servings: 1 }, { recipeId: infusion.id, servings: 1 }]).day;
+  assert.equal(day.complete, false);
+  near(day.knownNutrition.kcal, calcRecipe(fruit).total.perServing.kcal + calcRecipe(partial).total.perServing.kcal);
+  context.setRecipes(DEFAULT_RECIPES);
+});
+
 test("Опубликованное значение исходного блюда не переносится на изменённый рецепт", () => {
   const pear = DEFAULT_RECIPES.find(r => r.id === "child-baked-pear-apple-oats-vkusvill-v1");
   const result = calcRecipe(pear).total;
@@ -112,7 +140,7 @@ test("Опубликованные волокна на порцию сохран
 test("Справочник сохраняет источник каждого значения, старые личные продукты остаются совместимы", () => {
   assert.ok(BUILTIN_PRODUCTS.every(p => p.fiberSource && (p.fiber === null || Number.isFinite(p.fiber))));
   assert.deepEqual([...BUILTIN_PRODUCTS.filter(p => p.fiber === null).map(p => p.name)].sort(),
-    ["Батат очищенный", "Мука пшеничная I сорт", "Свёкла сырая очищенная", "Сироп топинамбура", "Тархун свежий"].sort());
+    ["Сироп топинамбура"]);
   const custom = { name: "Свой продукт", kcal: 100, protein: 1, fat: 2, carbs: 10 };
   assert.equal(isValidProduct(custom), true);
   assert.equal(isValidProduct({ ...custom, fiber: 0, fiberSource: "Этикетка" }), true);

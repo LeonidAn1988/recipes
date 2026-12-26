@@ -36,8 +36,9 @@ for (const beverage of BEVERAGE_RECIPES) {
   assert.ok(beverage.source.length > 0, `${beverage.title}: у напитка есть источники`);
   assert.ok(beverage.source.every(s=>/^https:\/\//.test(s.url)), `${beverage.title}: только HTTPS источники`);
   assert.ok(beverage.ingredients.every(i=>PRODUCTS.some(p=>p.name===i.product)), `${beverage.title}: продукты известны базе`);
-  assert.equal(calcRecipe(beverage).total.complete,beverage.id==='drink-diluted-juice-v1',`${beverage.title}: полнота расчёта соответствует данным`);
-  if (beverage.id!=='drink-diluted-juice-v1') assert.equal(beverage.nutritionReview.status,'needs-review');
+  const calculable = ['drink-diluted-juice-v1', 'drink-lemonade-v1'].includes(beverage.id);
+  assert.equal(calcRecipe(beverage).total.complete,calculable,`${beverage.title}: полнота расчёта соответствует данным`);
+  if (!calculable) assert.equal(beverage.nutritionReview.status,'needs-review');
 }
 memory.set('recipes.data', JSON.stringify([
   {id:'seed-1',title:'Оладьи на кефире',ingredients:[],sourceText:'локальный OCR-текст'},
