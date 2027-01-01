@@ -1,0 +1,37 @@
+#recipeTrash {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+#recipeTrash summary {
+  padding-block: .7rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+#recipeTrash h4, #recipeTrash p { margin: 0 0 .45rem; }
+#recipeTrash p { font-size: .95rem; }
+#recipeTrash [role="status"] { font-weight: 600; }
+#recipeTrash article {
+  padding-block: 1rem;
+  border-top: 1px solid var(--border);
+}
+#recipeTrash article > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem;
+  margin-top: .5rem;
+}
+#recipeTrash label {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 48px;
+  cursor: pointer;
+}
+#recipeTrash input { flex: 0 0 auto; width: 1.25rem; height: 1.25rem; }
+#recipeTrash .btn {
+  min-height: 48px;
+  max-width: 100%;
+  white-space: normal;
+  font-size: 1rem;
+}
+#recipeTrash :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

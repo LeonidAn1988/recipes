@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Рецепты">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#faf7f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1815" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<title>Рецепты — книга рецептов</title>
+<script>
+  // Тема до первой отрисовки, чтобы страница не мигала. Полная логика — js/themes.js.
+  (function () {
+    var fonts = { notebook: "Neucha", oldbook: "PT+Serif:ital,wght@0,400;0,700;1,400", scandi: "Manrope:wght@400;600;800" };
+    var t = null;
+    try { t = localStorage.getItem("recipes.theme"); } catch (e) {}
+    if (!fonts[t]) return;
+    document.documentElement.setAttribute("data-theme", t);
+    document.write('<link id="font-' + t + '" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=' + fonts[t] + '&display=swap">');
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="css/style.css?v=20261230190800">
+<link rel="stylesheet" href="css/recipePhoto.css?v=20261230190800">
+<link rel="stylesheet" href="css/cookJournal.css?v=20261230190800">
+<link rel="stylesheet" href="css/cookIngredients.css?v=20261230190800">
+<link rel="stylesheet" href="css/cookCompare.css?v=20261230190800">
+<link rel="stylesheet" href="css/recipeTrash.css?v=20261230190800">
+<link rel="stylesheet" href="css/recipeHome.css?v=20261230190800">
+<link rel="stylesheet" href="css/weeklyPlanner.css?v=20261230190800">
+</head>
+<body>
+
+<header class="app-header">
+  <h1><span class="brand">📖 Рецепты</span><span class="section-title" id="sectionTitle">Рецепты</span></h1>
+
+  <nav class="app-nav" id="appNav">
+    <button type="button" class="nav-btn active" data-view="recipes">Рецепты</button>
+    <button type="button" class="nav-btn" data-view="products">Продукты</button>
+    <button type="button" class="nav-btn" data-view="menu">Меню</button>
+    <button type="button" class="nav-btn" data-view="tinctures">Настойки</button>
+    <button type="button" class="nav-btn" data-view="canning">Автоклав</button>
+  </nav>
+
+  <div class="header-actions">
+    <button id="profileChip" type="button" class="btn btn-secondary btn-small profile-chip" title="Кто пользуется книгой на этом устройстве">Кто я?</button>
+    <button id="syncBtn" type="button" class="btn btn-secondary btn-small">Облако: выкл</button>
+    <button id="settingsBtn" type="button" class="btn btn-secondary btn-small" aria-label="Настройки" title="Настройки">⚙</button>
+  </div>
+</header>
+<div class="book-update" id="bookUpdate" role="status" hidden>
+  <a href="update.html" target="_blank" rel="noopener">Открыть обновлённую книгу в новой вкладке</a>
+</div>
+<section id="bookReadWarning" class="book-read-warning" role="alert" hidden>
+  <span></span>
+  <button type="button" class="btn btn-secondary btn-small" id="bookReadHelp">Проверить копию</button>
+</section>
+
+<!-- ───────────────────────── Рецепты ───────────────────────── -->
+
+<section id="view-recipes" class="view">
+  <div class="app-layout">
+
+    <aside class="sidebar">
+      <div class="book-actions">
+        <button id="addRecipeBtn" class="btn btn-primary btn-block">+ Новый рецепт</button>
+        <button id="auditBtn" type="button" class="btn btn-secondary" aria-haspopup="dialog">Сверка</button>
+      </div>
+
+      <div class="recipe-search" role="search" aria-label="Рецепты">
+        <div class="list-toolbar">
+          <input type="search" id="searchInput" placeholder="Поиск" title="Блюдо, продукт или #тег" class="search-input" aria-label="Поиск рецептов по названию, продукту или тегу" aria-controls="recipeList" enterkeyhint="search">
+          <button type="button" id="filtersBtn" class="btn btn-secondary filters-btn" aria-controls="filtersPanel" aria-expanded="false">Фильтры</button>
+        </div>
+        <div class="search-feedback" id="searchFeedback">
+          <span id="recipeSearchStatus" role="status" aria-atomic="true"></span>
+          <button type="button" id="searchResetFilters" class="search-reset hidden">Сбросить фильтры</button>
+        </div>
+      </div>
+      <div class="active-filters chip-row" id="activeFilters"></div>
+
+      <div class="filters-panel" id="filtersPanel" aria-labelledby="filtersTitle">
+      <div class="filters-sheet-head">
+        <h2 id="filtersTitle">Фильтры</h2>
+        <button type="button" id="filtersResetBtn" class="btn btn-secondary btn-small">Сбросить</button>
+        <button type="button" id="filtersDoneBtn" class="btn btn-primary btn-small">Готово</button>
+      </div>
+      <div class="kcal-filter">
+        <div class="kcal-filter-row">
+          <span class="kcal-filter-label">Ккал на порцию</span>
+          <input type="number" id="kcalMin" class="kcal-input" inputmode="numeric" min="0" step="10" placeholder="от" aria-label="Калорий на порцию от">
+          <span class="kcal-dash">—</span>
+          <input type="number" id="kcalMax" class="kcal-input" inputmode="numeric" min="0" step="10" placeholder="до" aria-label="Калорий на порцию до">
+        </div>
+        <div id="rangeHelp" hidden><span role="alert"></span> <button class="btn btn-secondary" type="button" id="sortRange">Поменять местами</button></div>
+        <div class="kcal-presets" id="kcalPresets"></div>
+      </div>
+
+      <div class="category-filters" id="categoryFilters"></div>
+      <div class="tag-filters hidden" id="tagFilters"></div>
+      </div>
+      <div class="sheet-backdrop" id="filtersBackdrop"></div>
+
+      <div id="recipeHome">
+        <div id="homeModes" role="group" aria-label="Главный экран">
+          <button type="button" data-home="book">Книга</button>
+          <button type="button" data-home="today">Сегодня</button>
+          <button type="button" data-home="pantry">Из запасов</button>
+        </div>
+        <div class="home-pages">
+        <section id="homeToday" aria-label="На кухне" hidden></section>
+        <section id="homePantry" hidden>
+          <h2>Что есть дома?</h2>
+          <label for="homeProduct">Выберите продукты из рецептов</label>
+          <div class="home-finder">
+            <input id="homeProduct" type="search" enterkeyhint="done" autocomplete="off" placeholder="Например, творог" aria-controls="homeChoices">
+            <button type="button" id="homeDone">Готово</button>
+          </div>
+          <div id="homeChoices"></div>
+          <details id="homeStockList"><summary>Выбранные продукты</summary><div id="homeSelected"></div></details>
+          <div id="homeCount" role="status"></div>
+        </section>
+        <section id="homeBook" aria-label="Подборки" hidden></section>
+        <ul id="recipeList" class="recipe-list"></ul>
+        <p class="list-empty hidden" id="recipeListEmpty">Ничего не найдено.</p>
+        </div>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div id="emptyState" class="empty-state">
+        <p>Выберите рецепт слева или добавьте новый.</p>
+      </div>
+
+      <article id="recipeDetail" class="recipe-detail hidden">
+        <div class="mobile-back">
+          <button type="button" id="backToListBtn" class="back-btn" aria-label="Назад к списку рецептов"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Рецепты</button>
+          <button type="button" id="backToMenuBtn" class="back-btn link-btn hidden" aria-label="Назад в меню"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Назад в меню</button>
+          <span class="back-title" id="backTitle" aria-hidden="true"></span>
+        </div>
+        <div class="detail-header">
+          <h2 id="detailTitle"></h2>
+          <div class="detail-actions" id="recipeDetailActions">
+            <button id="cookBtn" class="btn btn-primary">🍳 Готовить</button>
+            <button id="favoriteBtn" class="btn btn-secondary">☆ В избранное</button>
+            <button id="moreActionsBtn" type="button" class="btn btn-secondary more-actions-btn" aria-expanded="false" aria-controls="recipeDetailActions" aria-label="Ещё действия">⋯</button>
+            <button id="addToMenuBtn" class="btn btn-secondary">В меню</button>
+            <button id="printRecipeBtn" class="btn btn-secondary">Печать</button>
+            <button id="editRecipeBtn" class="btn btn-secondary">Изменить</button>
+            <button id="deleteRecipeBtn" class="btn btn-danger">Удалить</button>
+          </div>
+        </div>
+
+        <img id="detailImage" class="detail-image hidden" alt="">
+
+        <div class="detail-meta">
+          <span id="detailCategory" class="badge"></span>
+          <span id="detailTime" class="badge"></span>
+          <span id="detailServings" class="badge"></span>
+          <span id="detailMethod" class="badge"></span>
+          <span id="detailAuthor" class="badge hidden"></span>
+        </div>
+        <div class="detail-tags hidden" id="detailTags"></div>
+        <div id="detailSource" class="hidden"></div>
+        <p class="recipe-notice hidden" id="recipeNotice" role="note"></p>
+        <button type="button" class="btn btn-secondary btn-block hidden" id="recipeCalculationVariant"></button>
+
+        <details class="detail-section nutrition-section" id="nutritionDetails">
+          <summary><h3>Пищевая ценность исходного рецепта</h3></summary>
+
+          <div class="nutrition-summary" id="nutritionSummary"></div>
+
+          <div class="glycemic-block">
+            <div class="glycemic-card">
+              <div class="glycemic-label">Гликемический индекс блюда</div>
+              <div class="glycemic-value" id="giValue">—</div>
+              <div class="glycemic-note" id="giNote"></div>
+            </div>
+            <div class="glycemic-card">
+              <div class="glycemic-label">Гликемическая нагрузка (порция)</div>
+              <div class="glycemic-value" id="glValue">—</div>
+              <div class="glycemic-note" id="glNote"></div>
+            </div>
+          </div>
+
+          <details class="formula-details">
+            <summary>Как считается</summary>
+            <ul class="formula-list">
+              <li><strong>Пищевая ценность продуктов</strong> — на 100 г съедобной части продукта в указанном виде. Источники и особенности продукта приведены в базе. Количества в рецепте — чистый вес. Углеводы — усвояемые, пищевые волокна учитываются отдельно. Для USDA это общие углеводы минус волокна (<a href="https://www.fao.org/4/y4705e/y4705e14.htm" target="_blank" rel="noopener noreferrer">FAO</a>).</li>
+              <li><strong>Потери при тепловой обработке</strong> — по справочнику «Химический состав пищевых продуктов» (ред. И. М. Скурихин, 1987). Мясо и птица: варка и жарка — белки −10 %, жиры −25 %; тушение, запекание, на пару — −5 % / −5 %. Рыба при варке: тощая — −3 % / −9 %, жирная (жира больше 8 %) — −14 % / −12 %; другие способы — −5 % / −5 %. Растительные и прочие продукты — −5 % белков, жиров и углеводов.</li>
+              <li><strong>Калорийность после обработки</strong> — табличная калорийность продукта минус энергия потерянных нутриентов по коэффициентам Атуотера: белки × 4 + жиры × 9 + углеводы × 4 ккал/г.</li>
+              <li><strong>На 100 г готового блюда</strong> — всё блюдо ÷ выход × 100. Используем измеренную массу, указанный в рецепте выход или оценку по нормам ужарки и уварки (мясо теряет до 40 %, рыба 15–22 %, крупы при варке без воды в рецепте набирают её примерно в 2,4 раза). Для расчёта на порцию делим итог на число порций.</li>
+              <li><strong>Пищевые волокна</strong> — сумма волокон в съедобной части ингредиентов. На 100 г — сумма ÷ выход блюда × 100, на порцию — сумма ÷ число порций. Это оценка без отдельной поправки на потери волокон при приготовлении. Если данных о составе не хватает, для неизменённого рецепта можно использовать опубликованную норму волокон. Когда она задана на 100 г, уточнение веса меняет итог и значение на порцию. Справочные значения и ссылки на конкретные продукты доступны в базе продуктов. Методика расчёта состава: <a href="https://www.fao.org/4/y4705e/y4705e23.htm" target="_blank" rel="noopener noreferrer">FAO/INFOODS</a>.</li>
+              <li><strong>ГИ блюда</strong> — средневзвешенное по вкладу углеводов: Σ(ГИ ингредиента × его углеводы) ÷ Σ(углеводы). Учитываются только продукты с известным ГИ.</li>
+              <li><strong>Гликемическая нагрузка</strong> — ГН = сумма (ГИ ингредиента × его усвояемые углеводы, г ÷ 100) на порцию. При неполных данных показываем учтённую нагрузку и долю углеводов с известным ГИ. Категорию в этом случае не присваиваем.</li>
+              <li>Шкала ГИ: низкий ≤ 55, средний 56–69, высокий ≥ 70. Шкала ГН на порцию: низкая ≤ 10, средняя 11–19, высокая ≥ 20.</li>
+              <li>Ложки — без горки: ст.л. = 15 мл, ч.л. = 5 мл; вес зависит от продукта (масло 14 г, сахар 12 г, мука 10 г, соль 18 г в ст.л.).</li>
+              <li>Значения ориентировочные: реальный отклик зависит от сорта, обработки и сочетания продуктов — жиры и белки в блюде замедляют усвоение углеводов.</li>
+            </ul>
+          </details>
+        </details>
+
+        <section class="detail-section yield-section" id="yieldSection">
+          <details class="collapsible" id="yieldDetails">
+          <summary><h3>Пересчёт под мои продукты</h3></summary>
+          <p class="hint">В рецепте указан чистый вес — после очистки. Скажите, сколько продукта у вас есть: посчитаю, сколько останется после очистки и сколько нужно всего остального.</p>
+
+          <div class="yield-controls">
+            <label>Считать от
+              <select id="yieldBase" class="select-input"></select>
+            </label>
+
+            <label>У меня есть
+              <span class="yield-amount">
+                <input type="number" id="yieldAmount" min="0" step="any" inputmode="decimal" placeholder="например, 2">
+                <select id="yieldUnit" class="select-input">
+                  <option value="1000">кг</option>
+                  <option value="1">г</option>
+                </select>
+                <span id="yieldUnitServings" class="yield-unit-text hidden">порций</span>
+              </span>
+            </label>
+          </div>
+
+          <div class="yield-dirty" id="yieldDirtyWrap">
+            <label class="checkbox-label"><input type="radio" name="yieldState" value="gross" checked> вес до очистки</label>
+            <label class="checkbox-label"><input type="radio" name="yieldState" value="net"> уже очищено</label>
+            <label class="yield-waste">Отходы
+              <input type="number" id="yieldWaste" min="0" max="95" step="any" inputmode="decimal"> %
+            </label>
+          </div>
+
+          <p id="wasteError" class="journal-problem" role="alert" hidden></p>
+          <div class="waste-choice">
+            <p class="hint" id="wasteScope" role="status">Процент отходов можно изменить для этой готовки. Общий рецепт останется прежним.</p>
+            <div class="chip-row" id="wasteButtons" hidden>
+              <button id="wasteSave" class="btn btn-secondary" type="button">Сохранить в рецепте для семьи</button>
+              <button id="wasteReset" class="btn btn-secondary" type="button">Вернуть из рецепта</button>
+            </div>
+          </div>
+          <div id="yieldResult" class="hidden">
+            <p class="yield-summary" id="yieldSummary"></p>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Продукт</th>
+                    <th class="num">Чистый вес</th>
+                    <th class="num">Отходы</th>
+                    <th class="num">Взять до очистки</th>
+                  </tr>
+                </thead>
+                <tbody id="yieldTable"></tbody>
+              </table>
+            </div>
+            <h4 class="yield-nutrition-title">Пищевая ценность пересчитанной закладки</h4>
+            <div class="nutrition-summary" id="yieldNutritionSummary"></div>
+            <p class="hint nutrition-note hidden" id="yieldNutritionNote"></p>
+            <div class="yield-actions">
+              <button type="button" id="yieldCookBtn" class="btn btn-primary btn-small">Готовить эту закладку</button>
+              <button type="button" id="yieldToMenuBtn" class="btn btn-secondary btn-small"></button>
+            </div>
+          </div>
+          </details>
+        </section>
+
+        <section class="detail-section ingredients-section" id="ingredientsSection">
+          <div class="section-head">
+            <h3>Ингредиенты</h3>
+            <button type="button" id="ingFullBtn" class="btn btn-secondary btn-small ing-full-btn" aria-pressed="false">Пищевая ценность</button>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Название</th>
+                  <th class="num">Кол-во</th>
+                  <th>Ед. изм.</th>
+                  <th class="num">Грамм</th>
+                  <th class="num">Ккал</th>
+                  <th class="num">Б</th>
+                  <th class="num">Ж</th>
+                  <th class="num">У</th>
+                  <th class="num">Волокна, г</th>
+                  <th class="num">ГИ</th>
+                </tr>
+              </thead>
+              <tbody id="detailIngredients"></tbody>
+              <tfoot id="detailIngredientsFoot"></tfoot>
+            </table>
+          </div>
+        </section>
+
+        <section class="detail-section">
+          <h3>Приготовление</h3>
+          <p class="hint steps-summary hidden" id="detailStepsSummary"></p>
+          <ol id="detailSteps" class="steps-list"></ol>
+        </section>
+
+        <section class="detail-section hidden" id="cookHistory" aria-label="Дневник готовки"></section>
+        <section class="detail-section" id="notesSection">
+          <h3>Мои заметки</h3>
+          <button type="button" id="noteWhoBtn" class="btn btn-secondary btn-small hidden">Выбрать, кто я</button>
+          <textarea id="memberNote" rows="3" aria-label="Мои заметки к рецепту" placeholder="Например: детям без перца, соли меньше, в следующий раз — больше моркови"></textarea>
+          <button type="button" class="btn btn-secondary hidden" id="noteReview">Открыть текущую заметку</button>
+          <button type="button" class="btn btn-secondary hidden" id="noteRestore">Добавить черновик к заметке</button>
+          <p class="hint" aria-live="polite" id="memberNoteHint">Видны только вам и сохраняются сами.</p>
+        </section>
+
+        <section class="detail-section hidden" id="videoSection">
+          <h3>Видео приготовления</h3>
+          <div class="video-wrap" id="videoWrap"></div>
+        </section>
+      </article>
+
+    </main>
+  </div>
+</section>
+
+<!-- ───────────────────────── Продукты ───────────────────────── -->
+
+<section id="view-products" class="view hidden">
+  <div class="page">
+    <div class="page-head">
+      <h2>База продуктов</h2>
+      <div class="product-create-actions">
+        <button id="addLabelProductBtn" type="button" class="btn btn-secondary">С упаковки</button>
+        <button id="addProductBtn" class="btn btn-primary">+ Новый продукт</button>
+      </div>
+    </div>
+
+    <p class="hint">
+      В таблице приведены значения на 100 г. По кнопке «С упаковки» можно добавить
+      отдельный продукт с маркой производителя. Свои продукты сохраняются при экспорте книги.
+    </p>
+    <p class="hint">Углеводы — усвояемые, волокна указаны отдельно. Ссылки у ккал, волокон и ГИ ведут к источникам. Подробности и ограничения — в карточке продукта. «—» означает, что подтверждённых данных нет или показатель неприменим.</p>
+
+    <div class="filters-row">
+      <input type="search" id="productSearch" class="search-input" aria-label="Поиск продукта" aria-controls="productsTableBody" enterkeyhint="search" placeholder="Поиск продукта">
+      <select id="productCategoryFilter" class="select-input" aria-label="Категория продуктов"></select>
+      <label class="checkbox-label">
+        <input type="checkbox" id="productOnlyCustom"> Только свои
+      </label>
+    </div>
+
+    <div class="table-scroll">
+      <table class="data-table cardify">
+        <thead>
+          <tr>
+            <th>Название</th>
+            <th>Категория</th>
+            <th class="num">Ккал</th>
+            <th class="num">Б</th>
+            <th class="num">Ж</th>
+            <th class="num">У</th>
+            <th class="num">Волокна, г</th>
+            <th class="num">ГИ</th>
+            <th>Свои единицы</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="productsTableBody"></tbody>
+      </table>
+    </div>
+    <button id="moreProducts" class="btn btn-secondary" hidden type="button">Показать ещё</button>
+    <p class="list-empty hidden" id="productsEmpty">Ничего не найдено.</p>
+  </div>
+</section>
+
+<!-- ───────────────────────── Меню ───────────────────────── -->
+
+<section id="view-tinctures" class="view hidden">
+  <button type="button" class="journal-sync" id="tnCloud" aria-haspopup="dialog"></button>
+  <div class="page" id="tincturesPage"></div>
+</section>
+
+<section id="view-canning" class="view hidden">
+  <button type="button" class="journal-sync" id="canCloud" aria-haspopup="dialog"></button>
+  <div class="page" id="canningPage"></div>
+</section>
+
+<section id="view-menu" class="view hidden">
+  <div class="page">
+    <div class="page-head">
+      <h2>Меню и список покупок</h2>
+    </div>
+    <div class="menu-mode-bar">
+      <div class="menu-mode-tabs" role="group" aria-label="Период меню">
+        <button id="menuModeToday" type="button" class="btn btn-secondary" aria-pressed="true" aria-controls="manualMenuRoot">Сегодня</button>
+        <button id="menuModeWeek" type="button" class="btn btn-secondary" aria-pressed="false" aria-controls="weeklyPlannerRoot">Неделя</button>
+      </div>
+      <button id="startWeeklyMenuBtn" type="button" class="btn btn-primary">Составить меню на неделю</button>
+    </div>
+    <div id="manualMenuRoot">
+      <section id="todayWeeklyMenu" class="detail-section hidden" aria-label="Сегодня по недельному плану"></section>
+      <div class="section-head">
+        <h3>Добавлено вручную</h3>
+        <div class="detail-actions">
+          <button id="printMenuBtn" class="btn btn-secondary">Печать</button>
+          <button id="clearMenuBtn" class="btn btn-danger">Очистить</button>
+        </div>
+      </div>
+
+    <div id="manualDates" class="manual-dates"></div>
+    <div class="menu-add">
+      <select id="menuRecipeSelect" class="select-input" aria-label="Блюдо для добавления в меню"></select>
+      <select id="menuPortionMode" class="select-input" aria-label="Сколько порций добавить">
+        <option value="one">1 порция</option>
+        <option value="batch">Вся закладка</option>
+        <option value="other">Своё количество</option>
+      </select>
+      <input id="menuCustomPortions" type="number" step="any" min="0" inputmode="decimal" aria-label="Своё количество порций" placeholder="Например, 0,5" hidden>
+      <button id="menuAddBtn" class="btn btn-primary">Добавить в меню</button>
+    </div>
+
+    <div id="menuEmpty" class="empty-state">
+      <p>Вручную пока ничего не добавлено.</p>
+    </div>
+
+    <div id="menuBody" class="hidden">
+      <section class="detail-section">
+        <h3>Блюда</h3>
+        <div class="table-scroll">
+          <table class="data-table cardify">
+            <thead>
+              <tr>
+                <th>Блюдо</th>
+                <th class="num">Порций</th>
+                <th class="num">Ккал</th>
+                <th class="num">Б</th>
+                <th class="num">Ж</th>
+                <th class="num">У</th>
+                <th class="num">Волокна, г</th>
+                <th class="num">ГН</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="menuItemsBody"></tbody>
+            <tfoot id="menuItemsFoot"></tfoot>
+          </table>
+        </div>
+      </section>
+
+      <section class="detail-section">
+        <h3>Итого для ручного меню</h3>
+        <div class="nutrition-summary" id="menuSummary"></div>
+      </section>
+
+      <section class="detail-section">
+        <div class="section-head">
+          <h3>Покупки для ручного меню</h3>
+          <button type="button" id="resetShoppingBtn" class="btn btn-secondary btn-small">Снять отметки</button>
+        </div>
+        <p class="hint">Отметки «куплено» видит вся семья — синхронизируются через облако. 🏠 — уже есть дома: продукт уйдёт в кладовую и не попадёт в список.</p>
+        <div id="shoppingList" class="shopping-list"></div>
+        <p class="hint" id="shoppingHint"></p>
+        <details class="pantry" id="pantryBlock">
+          <summary id="pantrySummary">Есть дома</summary>
+          <div id="pantryList" class="chip-row"></div>
+        </details>
+      </section>
+    </div>
+
+    <section class="detail-section templates">
+      <h3>Шаблоны меню</h3>
+      <p class="hint">Сохраните удачное меню — потом загрузите его одной кнопкой.</p>
+      <form id="templateForm" class="inline-form">
+        <input type="text" id="templateName" maxlength="40" autocomplete="off" aria-label="Название шаблона" placeholder="Название, например «Рабочая неделя»">
+        <button type="submit" class="btn btn-secondary btn-small">Сохранить текущее меню</button>
+      </form>
+      <ul id="templateList" class="bottle-list"></ul>
+    </section>
+    </div>
+    <section id="weeklyPlannerRoot" hidden aria-label="Недельный план меню"></section>
+  </div>
+</section>
+
+<!-- ───────────────────────── Модалка рецепта ───────────────────────── -->
+
+<div id="recipeModal" class="modal hidden">
+  <div class="modal-content">
+    <h2 id="modalTitle">Новый рецепт</h2>
+    <form id="recipeForm" novalidate>
+      <p class="recipe-intro">Для сохранения нужны название, категория и хотя бы один продукт. Остальное можно добавить позже.</p>
+      <div id="recipeMethods">
+      <button type="button" class="btn btn-secondary" id="recipeFromPhoto">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></svg>
+        Фото, текст, голос или ссылка
+      </button>
+      <button type="button" class="btn btn-secondary" id="recipeGuide">Заполнить по шагам</button>
+      </div>
+      <div id="guideHeader" hidden>
+        <p id="guideTitle" role="status" tabindex="-1"></p>
+        <button type="button" class="photo-link" id="guideExit">Показать всю форму</button>
+      </div>
+      <p class="hint" id="photoAdded" role="status"></p>
+      <div id="recipeFormErrors" class="form-errors hidden" tabindex="-1" role="group" aria-labelledby="recipeErrorsTitle"></div>
+      <input type="hidden" id="recipeId">
+
+      <div class="form-row recipe-basics">
+        <label>Название блюда
+          <input type="text" id="formTitle" required placeholder="Например, сырники" enterkeyhint="next">
+        </label>
+        <label>Категория
+          <input type="text" id="formCategory" list="recipeCategoriesList" placeholder="Например, Завтраки" required>
+        </label>
+      </div>
+
+      <div id="recipeAuthorField" class="form-row hidden">
+        <label>
+          <span id="formAuthorLabel">Автор рецепта (по желанию)</span>
+          <select id="formAuthor" aria-labelledby="formAuthorLabel" aria-describedby="formAuthorHint" disabled></select>
+          <span class="hint" id="formAuthorHint">Выберите имя, чтобы рецепт появился у этого человека в «Мои». Вся семья по-прежнему увидит рецепт.</span>
+        </label>
+      </div>
+
+      <fieldset class="recipe-section">
+        <legend>Ингредиенты</legend>
+        <p class="hint" id="ingredientEntryHint">Укажите общее количество на всё блюдо. Для соли можно выбрать «по вкусу» без числа.</p>
+        <table class="form-table" aria-label="Продукты и количество">
+          <thead>
+            <tr>
+              <th class="drag-cell"></th>
+              <th>Продукт</th>
+              <th class="col-amount">Количество</th>
+              <th class="col-unit">Единица</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="formIngredients"></tbody>
+        </table>
+        <button type="button" id="addIngredientBtn" class="btn btn-secondary">Добавить продукт</button>
+      </fieldset>
+
+      <fieldset class="recipe-section">
+        <legend>Как готовить</legend>
+        <p class="hint">Опишите действие. Если продукт нужен несколько раз, откройте «Продукты шага» и укажите часть. Шаги можно добавить позже.</p>
+        <div id="formSteps"></div>
+        <p id="partBalance" class="hint" role="status" hidden></p>
+        <button type="button" id="addStepBtn" class="btn btn-secondary">Добавить шаг</button>
+      </fieldset>
+
+      <h3 class="recipe-extras-heading">По желанию</h3>
+      <details class="recipe-extra">
+        <summary>Порции, время, способ и вес блюда</summary>
+        <div class="form-row">
+          <label>Сколько порций получится
+            <input type="text" id="formServings" placeholder="Например, 4">
+          </label>
+          <label>Время приготовления
+            <input type="text" id="formTime" placeholder="Например, 30 мин">
+          </label>
+        </div>
+        <div class="form-row">
+          <div class="recipe-method">
+            <label for="formMethod">Способ приготовления</label>
+            <div class="method-row">
+              <select id="formMethod"></select>
+              <button type="button" id="methodFromSteps" class="btn btn-secondary btn-small" title="Взять способ самого долгого шага с нагревом">По шагам</button>
+            </div>
+            <p class="hint" id="methodHint" role="status"></p>
+          </div>
+          <label>Вес готового блюда, г
+            <input type="text" id="formYield" inputmode="decimal" autocomplete="off" placeholder="Например, 850" aria-describedby="yieldHelp">
+          </label>
+        </div>
+        <p class="hint" id="yieldHelp">Вес нужен для расчёта на 100 г. Если вы не взвешивали блюдо, оставьте поле пустым. Мы оценим вес по способу приготовления.</p>
+      </details>
+
+      <details class="recipe-extra">
+        <summary>Фото и видео блюда</summary>
+        <label for="formImage">Фото блюда</label>
+        <div class="media-input">
+          <input type="url" id="formImage" aria-label="Ссылка на фото блюда" placeholder="Ссылка на фото">
+          <input type="file" id="formImageFile" aria-label="Загрузить фото блюда" accept="image/*" class="file-input">
+        </div>
+        <img id="formImagePreview" class="media-preview hidden" alt="Фото блюда">
+        <label for="formVideo">Ссылка на видео</label>
+        <input type="text" id="formVideo" autocomplete="off" placeholder="https://…" aria-describedby="videoHelp">
+        <p class="hint" id="videoHelp">Вставьте ссылку на YouTube, Rutube, VK Видео или видеофайл. Для закрытого видео VK скопируйте код через «Поделиться» → «Экспортировать».</p>
+      </details>
+
+      <details class="recipe-extra">
+        <summary>Теги для поиска</summary>
+        <label for="formTags">Выберите из списка или напишите через запятую</label>
+        <input type="text" id="formTags" placeholder="быстро, сладкое, на пару" autocomplete="off">
+        <div class="tag-suggest" id="formTagSuggest"></div>
+      </details>
+
+      <details class="recipe-extra">
+        <summary>Источник рецепта</summary>
+        <label for="formSource">Название книги или ссылка на сайт</label>
+        <input type="text" id="formSource" autocomplete="off" autocapitalize="off" spellcheck="false"
+               placeholder="Например, «Домашняя кухня», с. 24">
+      </details>
+
+      <details class="recipe-extra" id="formAuthorFacts">
+        <summary>КБЖУ и клетчатка от автора</summary>
+        <p class="hint" id="factsGuide">Заполните только опубликованные значения. Если показателя нет, оставьте поле пустым. Эти данные нужны для сравнения с расчётом книги.</p>
+        <label for="factsSource">Источник данных</label>
+        <input type="text" id="factsSource" autocomplete="off" autocapitalize="off" spellcheck="false"
+               placeholder="Название издания или ссылка" aria-describedby="factsGuide">
+        <div class="form-row">
+          <label>Значения указаны
+            <select id="factsBasis">
+              <option value="serving">На порцию</option>
+              <option value="100g">На 100 г</option>
+            </select>
+          </label>
+          <label>Углеводы в источнике
+            <select id="factsCarbMode">
+              <option value="available">Без клетчатки</option>
+              <option value="total">С клетчаткой</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row facts-values">
+          <label>Ккал<input type="text" inputmode="decimal" autocomplete="off" id="factsKcal"></label>
+          <label>Белки, г<input type="text" inputmode="decimal" autocomplete="off" id="factsProtein"></label>
+          <label>Жиры, г<input type="text" inputmode="decimal" autocomplete="off" id="factsFat"></label>
+          <label>Углеводы, г<input type="text" inputmode="decimal" autocomplete="off" id="factsCarbs"></label>
+          <label>Клетчатка, г<input type="text" inputmode="decimal" autocomplete="off" id="factsFiber"></label>
+        </div>
+        <p class="hint" role="status" id="factsHint"></p>
+        <button type="button" class="btn btn-secondary" id="clearAuthorFacts" hidden>Очистить данные автора</button>
+      </details>
+      <div id="formNutritionPreview"></div>
+
+      <div class="modal-actions">
+        <button type="button" id="cancelModalBtn" class="btn btn-secondary">Отмена</button>
+        <button type="button" id="guideBack" class="btn btn-secondary" hidden>Назад</button>
+        <button type="button" id="guideNext" class="btn btn-primary" hidden>Дальше</button>
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="auditModal" class="modal hidden">
+  <div class="modal-content">
+    <div class="audit-heading">
+      <h2>Сверка рецептов</h2>
+      <button type="button" class="btn btn-secondary" id="auditClose">Закрыть</button>
+    </div>
+    <p id="auditStats"></p>
+    <label for="auditFilter">Показать</label>
+    <select id="auditFilter"></select>
+    <label for="auditQuery">Найти блюдо</label>
+    <input id="auditQuery" type="search" autocomplete="off" enterkeyhint="search">
+    <p class="hint" id="auditCount" role="status"></p>
+    <div id="auditList"></div>
+  </div>
+</div>
+
+<!-- Сверка распознанного рецепта -->
+<div id="recipePhotoModal" class="modal hidden">
+  <div class="modal-content">
+    <form id="photoForm" novalidate>
+      <div class="photo-heading">
+        <h2 id="photoHeading">Рецепт с фотографии</h2>
+        <button type="button" class="btn btn-secondary" id="photoClose">Закрыть</button>
+      </div>
+      <div id="photoArea">
+        <div id="photoOriginal" hidden>
+          <button type="button" id="photoZoom" aria-label="Увеличить фотографию">
+            <img alt="Оригинал для сверки">
+          </button>
+          <button type="button" class="photo-link" id="photoExpand">Увеличить фото</button>
+        </div>
+        <div id="photoFields">
+          <div id="photoPick">
+            <div class="entry-switch" role="group" aria-label="Как добавить рецепт">
+              <button type="button" data-entry="camera" aria-pressed="true" aria-controls="photoCamera">Фото</button>
+              <button type="button" data-entry="text" aria-pressed="false" aria-controls="photoPaste">Текст и голос</button>
+              <button type="button" data-entry="link" aria-pressed="false" aria-controls="photoSite">Ссылка</button>
+            </div>
+            <section id="photoCamera">
+            <p id="photoIntro"></p>
+            <label id="photoModeLabel" hidden>Как прочитать
+              <select id="photoMode">
+                <option value="local">Почерк · пробный режим на Mac</option>
+                <option value="print">Печатный текст · в браузере</option>
+              </select>
+            </label>
+            <input id="photoInput" type="file" accept="image/*" hidden>
+            <button type="button" class="btn btn-primary" id="photoChoose">Выбрать фото</button>
+            <button type="button" class="btn btn-secondary" id="photoExample">Попробовать на примере печенья</button>
+            <p class="hint" id="photoPrivacy"></p>
+            </section>
+            <section id="photoSite" hidden>
+              <label>Ссылка на страницу с одним рецептом
+                <input type="url" autocomplete="off" autocapitalize="off" inputmode="url" enterkeyhint="go" id="photoUrl" placeholder="https://…" spellcheck="false">
+              </label>
+              <button type="button" class="btn btn-primary" id="photoLoad">Прочитать страницу</button>
+              <p class="hint" id="photoNetHint">Браузер обратится только к указанному сайту. Ссылку можно будет сохранить в рецепте.</p>
+              <div id="photoLinkIssue" role="alert"></div>
+              <button type="button" class="photo-link" id="photoFallback">Вставить текст со страницы</button>
+              <details><summary>Открыть сохранённую страницу</summary>
+                <label>Файл HTML до 2 МБ
+                  <input id="photoHtml" type="file" accept=".htm,.html,text/html">
+                </label>
+                <p class="hint">Файл читается на устройстве. Страница должна содержать разметку рецепта.</p>
+              </details>
+            </section>
+            <section id="photoPaste" hidden>
+              <p id="photoTextHint" class="hint">Начните с названия блюда. Продукты и шаги запишите с новой строки.</p>
+              <label>Текст рецепта
+                <textarea id="photoRaw" rows="5" maxlength="16000" placeholder="Печенье&#10;Творог — 2 пачки&#10;Сода — ½ ч. л."></textarea>
+              </label>
+              <div class="entry-actions">
+                <button type="button" class="btn btn-primary" id="photoParse">Разобрать текст</button>
+                <button type="button" class="btn btn-secondary" id="photoVoice" aria-describedby="photoMicHint">Диктовать</button>
+              </div>
+              <p class="hint" id="photoMicHint"></p>
+              <p id="photoHearing" role="status"></p>
+              <button type="button" class="photo-link" id="photoTextExample">Вставить пример с сырниками</button>
+            </section>
+            <button type="button" class="photo-link" id="photoManual" hidden>Внести по одному с фото</button>
+          </div>
+          <div id="photoWait" hidden>
+            <p id="photoProgress" role="status"></p>
+            <button type="button" class="btn btn-secondary" id="photoStop">Остановить</button>
+          </div>
+          <div id="photoItem" hidden>
+            <p id="photoPosition" role="status"></p>
+            <p id="photoLine"></p>
+            <p id="photoCaution" role="status"></p>
+            <label>Продукт<input type="text" autocomplete="off" id="photoName" maxlength="220"></label>
+            <div class="photo-measure">
+              <label>Количество<input id="photoAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Например, 0,5" maxlength="32"></label>
+              <label>Мера<select id="photoUnit"></select></label>
+            </div>
+            <div class="photo-fractions" role="group" aria-label="Выбрать дробь вместо числа">
+              <button type="button" class="btn btn-secondary" aria-label="Четверть" data-fraction="0,25">¼</button>
+              <button type="button" class="btn btn-secondary" aria-label="Половина" data-fraction="0,5">½</button>
+              <button type="button" class="btn btn-secondary" aria-label="Три четверти" data-fraction="0,75">¾</button>
+            </div>
+            <button id="photoConfirm" type="submit" class="btn btn-primary">Всё верно, дальше</button>
+            <div class="photo-links">
+              <button id="photoPrevious" type="button" class="photo-link">Назад</button>
+              <button id="photoSkip" type="button" class="photo-link">Убрать продукт</button>
+            </div>
+          </div>
+          <div id="photoReview" hidden>
+            <label>Название блюда<input type="text" id="photoTitle" maxlength="250" placeholder="Можно указать позже"></label>
+            <p class="hint" id="photoReviewHint"></p>
+            <div id="photoChecked"></div>
+            <button type="button" class="photo-link" id="photoMore">Добавить продукт</button>
+            <label>Приготовление
+              <span class="hint">Каждый шаг с новой строки. Можно оставить на потом.</span>
+              <textarea rows="4" id="photoSteps" maxlength="16000"></textarea>
+            </label>
+            <div id="photoParts" hidden></div>
+            <label id="photoSourceLabel" class="photo-keep" hidden>
+              <input type="checkbox" id="photoUseSource">
+              <span>Сохранить ссылку как источник <small id="photoSourceValue"></small></span>
+            </label>
+            <label id="photoKeepLabel" class="photo-keep"><input type="checkbox" id="photoKeep">Сделать копию снимка обложкой рецепта</label>
+            <p class="hint" id="photoKeepHint">Если включена синхронизация книги, обложка тоже попадёт в неё.</p>
+            <button id="photoApply" type="button" class="btn btn-primary">Добавить в редактор</button>
+          </div>
+          <div id="photoError" role="alert"></div>
+        </div>
+      </div>
+      <details id="photoTranscript" hidden>
+        <summary>Посмотреть прочитанный текст</summary>
+        <p></p>
+      </details>
+    </form>
+  </div>
+</div>
+
+<div id="productModal" class="modal hidden">
+  <div class="modal-content modal-narrow">
+    <h2 id="productModalTitle">Новый продукт</h2>
+    <section class="settings-block" role="alert" id="productConflict" hidden tabindex="-1"></section>
+    <form id="productForm">
+      <input type="hidden" id="productOriginalName">
+      <div id="productLabelChoice" class="hidden">
+        <button id="productLabelStart" type="button" class="btn btn-secondary">Создать вариант с упаковки</button>
+        <p id="productOverrideHint" class="hint">Если сохранить продукт под исходным названием, его значения изменятся во всех рецептах.</p>
+      </div>
+
+      <label>Название
+        <input type="text" id="productName" required placeholder="Например, творог 9%">
+      </label>
+
+      <label id="productBrandLabel" class="hidden">Марка или производитель
+        <input id="productBrand" type="text" required disabled maxlength="120" placeholder="Как на упаковке">
+        <span id="productBrandPreview" class="hint"></span>
+      </label>
+
+      <label>Категория
+        <input type="text" id="productCategory" list="productCategoriesList" required>
+      </label>
+
+      <label>Отходы при очистке или сливе, %
+        <input type="number" id="productWaste" step="any" min="0" max="95" inputmode="decimal" placeholder="0 — без отходов">
+      </label>
+
+      <p class="hint hidden" id="productWasteNote"></p>
+
+      <fieldset class="form-block">
+        <legend id="productNutritionLegend">Пищевая ценность на 100 г</legend>
+        <div id="productLabelFields" class="hidden">
+          <label>Как указаны значения на упаковке
+            <select id="productLabelBasis">
+              <option value="100g">На 100 г</option>
+              <option value="100ml">На 100 мл</option>
+              <option value="portion">На одну порцию</option>
+            </select>
+          </label>
+          <label id="productLabelMassField" class="hidden">
+            <span id="productLabelMassCaption">Масса порции, г</span>
+            <input id="productLabelMass" type="number" step="any" min="0.001" inputmode="decimal" required disabled>
+          </label>
+          <label id="productLabelEstimateField" class="checkbox-label hidden">
+            <input id="productLabelEstimate" type="checkbox">Принять 100 мл ≈ 100 г
+          </label>
+          <label>Углеводы на упаковке
+            <select id="productCarbMode">
+              <option value="available">Без пищевых волокон</option>
+              <option value="total">Включают пищевые волокна</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-grid">
+          <label>Белки, г
+            <input type="number" id="productProtein" step="any" min="0" required>
+          </label>
+          <label>Жиры, г
+            <input type="number" id="productFat" step="any" min="0" required>
+          </label>
+          <label><span id="productCarbsCaption">Усвояемые углеводы, г</span>
+            <input type="number" id="productCarbs" step="any" min="0" required>
+          </label>
+          <label>Ккал
+            <input type="number" id="productKcal" step="any" min="0" required>
+          </label>
+          <label>Пищевые волокна, г
+            <input type="number" id="productFiber" step="any" min="0" max="100" inputmode="decimal" aria-describedby="productFiberHint">
+          </label>
+        </div>
+        <p id="productLabelSummary" class="hint hidden" aria-live="polite"></p>
+        <p class="hint" id="atwaterHint"></p>
+        <label class="fiber-source-label">Источник КБЖУ
+          <textarea id="productNutritionSource" rows="2" maxlength="2048" placeholder="Ссылка, название таблицы или данные с упаковки"></textarea>
+        </label>
+        <p class="hint hidden" id="productNutritionNote"></p>
+        <p class="hint" id="productFiberHint">Оставьте поле пустым, если нет данных. Введите 0, если источник подтверждает отсутствие волокон.</p>
+        <label class="fiber-source-label">Источник пищевых волокон
+          <textarea id="productFiberSource" rows="2" maxlength="2048" placeholder="Ссылка, название таблицы или данные с упаковки"></textarea>
+        </label>
+        <p class="hint hidden" id="productFiberNote"></p>
+      </fieldset>
+
+      <fieldset class="form-block">
+        <legend>Гликемический индекс</legend>
+        <div class="media-input">
+          <input type="number" id="productGi" aria-label="Гликемический индекс" step="1" min="0" max="150" placeholder="0–150">
+          <label class="checkbox-label">
+            <input type="checkbox" id="productNoGi"> ГИ не указан
+          </label>
+        </div>
+        <p class="hint">Отметьте галочку, если ГИ неизвестен либо неприменим. При неизвестном ГИ углеводы продукта не войдут в расчёт гликемической нагрузки.</p>
+        <label class="fiber-source-label">Источник ГИ
+          <textarea id="productGiSource" rows="2" maxlength="2048" placeholder="Ссылка на исследование или таблицу"></textarea>
+        </label>
+        <p class="hint hidden" id="productGiNote"></p>
+      </fieldset>
+
+      <fieldset class="form-block">
+        <legend>Свои единицы измерения</legend>
+        <p id="productLabelUnitHint" class="hint hidden"></p>
+        <table class="form-table">
+          <thead>
+            <tr>
+              <th>Единица</th>
+              <th class="col-amount">Грамм</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="productUnits"></tbody>
+        </table>
+        <button type="button" id="addUnitBtn" class="btn btn-secondary btn-small">+ Единица</button>
+        <p class="hint">Например, «шт» = 50 для яйца или «стакан» = 250 для молока. Граммы, ст.л., ч.л., щепотка и «по вкусу» доступны всегда.</p>
+        <p class="hint hidden" id="productUnitNote"></p>
+      </fieldset>
+
+      <div class="modal-actions">
+        <button type="button" id="deleteProductBtn" class="btn btn-danger hidden">Удалить</button>
+        <span class="spacer"></span>
+        <button type="button" id="cancelProductBtn" class="btn btn-secondary">Отмена</button>
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="syncModal" class="modal hidden">
+  <div class="modal-content modal-narrow">
+    <h2>Облачное сохранение</h2>
+    <form id="syncForm">
+      <p>Подключите один аккаунт GitHub на телефоне и компьютере. Синхронизируется вся книга, включая настойки и автоклав. Выбор имени в «Кто я?» сам по себе обмен данными не включает.</p>
+      <ol class="sync-steps">
+        <li><a id="syncTokenLink" href="https://github.com/settings/tokens/new?scopes=gist&amp;description=%D0%A0%D0%B5%D1%86%D0%B5%D0%BF%D1%82%D1%8B" target="_blank" rel="noopener">Откройте страницу создания токена на GitHub</a> и войдите в аккаунт, если попросит.</li>
+        <li>Укажите срок действия токена и оставьте только разрешение «gist».</li>
+        <li>Нажмите «Generate token» внизу страницы и скопируйте токен.</li>
+        <li>Вернитесь сюда и вставьте токен в поле ниже.</li>
+      </ol>
+      <p class="hint">Используйте свой токен и не передавайте его другим людям. Книга хранится в секретном Gist. Любой, у кого есть ссылка на этот файл, сможет его читать.</p>
+
+      <label>Токен GitHub
+        <input type="password" id="syncToken" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…">
+      </label>
+
+      <div class="modal-actions">
+        <span class="spacer"></span>
+        <button type="button" id="cancelSyncBtn" class="btn btn-secondary">Отмена</button>
+        <button type="submit" id="submitSyncBtn" class="btn btn-primary">Подключить</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+
+<nav class="tab-bar" id="tabBar" aria-label="Разделы">
+  <button type="button" data-tab-view="recipes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5.5c2.6-1.3 5.4-1.3 8.5.5v13c-3.1-1.8-5.9-1.8-8.5-.5z M20.5 5.5c-2.6-1.3-5.4-1.3-8.5.5v13c3.1-1.8 5.9-1.8 8.5-.5z"/></svg><span>Рецепты</span></button>
+  <button type="button" data-tab-view="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9h17l-1.8 10.2a1 1 0 0 1-1 .8H6.3a1 1 0 0 1-1-.8z M8 9l4-5 4 5 M9.5 13v3.5 M14.5 13v3.5"/></svg><span>Меню</span></button>
+  <button type="button" data-tab-view="tinctures"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4v4.5l2.2 3.2c.5.7.8 1.6.8 2.5V20a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1v-6.8c0-.9.3-1.8.8-2.5L10 7.5z M7.2 14h9.6"/></svg><span>Настойки</span></button>
+  <button type="button" data-tab-view="canning"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v3.5H7z M6 7.5h12V19a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z M9 12.5h6 M9 15.5h6"/></svg><span>Автоклав</span></button>
+  <button type="button" data-tab-view="more" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" class="icon-dots"><path d="M5 12h.01 M12 12h.01 M19 12h.01"/></svg><span>Ещё</span></button>
+</nav>
+
+<div id="moreModal" class="modal hidden">
+  <div class="modal-content modal-narrow more-sheet">
+    <h2>Ещё</h2>
+    <div class="more-list">
+      <button type="button" class="more-item" data-more="products"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l9.5-9.5 M14 5c1.5-1.5 4-1.5 5 0s1.5 3.5 0 5l-7.5 7.5a3 3 0 0 1-4-4z M16 3l-1.5 2.5 M21 8l-2.5 1.5"/></svg>Продукты и КБЖУ</button>
+      <button type="button" class="more-item" data-more="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.5-2-3.5-2.4.9a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.4a7.5 7.5 0 0 0-2.6 1.5l-2.4-.9-2 3.5 2 1.5a7.6 7.6 0 0 0 0 3l-2 1.5 2 3.5 2.4-.9a7.5 7.5 0 0 0 2.6 1.5l.4 2.4h4l.4-2.4a7.5 7.5 0 0 0 2.6-1.5l2.4.9 2-3.5z"/></svg>Настройки, профиль и тема</button>
+      <button type="button" class="more-item" data-more="sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18z"/></svg><span id="moreSyncLabel">Облако</span></button>
+    </div>
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-secondary" data-close-more>Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div id="settingsModal" class="modal hidden">
+  <div class="modal-content modal-narrow">
+    <h2>Настройки</h2>
+    <p class="book-version">Книга 1.17 · <a href="update.html" target="_blank" rel="noopener">Проверить обновления</a></p>
+
+    <section class="settings-block">
+      <h3>Кто я на этом устройстве</h3>
+      <div class="chip-row" id="memberList"></div>
+      <form id="addMemberForm" class="inline-form">
+        <input type="text" id="newMemberName" maxlength="30" autocomplete="off" aria-label="Новое имя" placeholder="Новое имя, например «Оля»">
+        <button type="submit" class="btn btn-secondary btn-small">Добавить</button>
+      </form>
+      <p class="hint">У каждого члена семьи своё избранное. Список имён и избранное хранятся в общей книге и синхронизируются через облако; выбор «кто я» — только на этом устройстве.</p>
+    </section>
+
+    <section class="settings-block hidden" id="themeBlock">
+      <h3>Оформление</h3>
+      <div class="theme-grid" id="themeList"></div>
+      <p class="hint">Тема запоминается за тем, кто выбран выше, и переезжает с ним на другие устройства. Если никто не выбран — только для этого устройства.</p>
+    </section>
+
+    <section class="settings-block">
+      <h3 id="bookBackupHeading">Резервная копия книги</h3>
+      <p class="hint" id="bookBackupCounts"></p>
+      <p class="hint">Файл содержит общие записи, встроенные в книгу изображения, имена, избранное и заметки всех профилей. Любой, кому вы передадите файл, сможет их прочитать.</p>
+      <div class="backup-fields">
+        <label><input id="backupWeek" type="checkbox" checked> <span id="backupWeekLabel">Добавить планы недели, запасы и цены</span></label>
+        <label><input id="backupPrivate" type="checkbox"> Включить личные ответы, ограничения, предпочтения и черновик недели с этого устройства</label>
+      </div>
+      <p id="backupProblems" class="hint" role="alert" hidden></p>
+      <div class="chip-row">
+        <button id="backupEmergency" type="button" class="btn btn-secondary btn-small" hidden>Аварийная копия</button>
+        <button id="exportBtn" type="button" class="btn btn-secondary btn-small" title="Скачать книгу одним JSON-файлом">Экспорт в файл</button>
+        <button id="importBtn" type="button" class="btn btn-secondary btn-small" title="Загрузить книгу из JSON-файла">Импорт из файла</button>
+        <a class="btn btn-secondary btn-small" href="transfer.html" style="text-decoration:none">Перенос на другой адрес</a>
+        <input type="file" id="importFile" accept="application/json,.json" hidden>
+      </div>
+      <p class="hint">На другом устройстве выберите «Импорт из файла» и «Добавить к моей книге». Планы объединяются отдельно. Пароли, подключение облака, черновики журналов, корзина и дневник готовки в файл книги не входят.</p>
+      <a href="#cookBackup" class="backup-jump">Перейти к копии дневника без фотографий</a>
+    </section>
+
+    <section class="settings-block" id="recipeTrash"></section>
+    <section class="settings-block" id="cookBackup">
+      <h3>Мой дневник готовки</h3>
+      <p id="cookBackupOwner"></p>
+      <p class="hint">Фотографии готовых блюд хранятся на этом устройстве отдельно. В копию дневника они не входят.</p>
+      <p class="hint">В отдельный файл попадут оценки, заметки, время и состав завершённых готовок. Любой, у кого есть файл, сможет их прочитать.</p>
+      <div class="chip-row">
+        <button id="cookBackupSave" type="button" class="btn btn-secondary">Скачать дневник</button>
+        <button id="cookBackupLoad" type="button" class="btn btn-secondary">Восстановить дневник</button>
+        <input id="cookBackupFile" type="file" accept="application/json,.json" hidden>
+      </div>
+      <p class="hint">На новом устройстве сначала откройте ту же книгу и выберите своё имя. Из файла добавятся только недостающие записи.</p>
+    </section>
+
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button type="button" id="closeSettingsBtn" class="btn btn-primary">Готово</button>
+    </div>
+  </div>
+</div>
+
+<div id="bookChoiceModal" class="modal hidden">
+  <div class="modal-content modal-narrow" aria-describedby="bookChoiceMessage">
+    <h2 id="bookChoiceTitle"></h2>
+    <p id="bookChoiceMessage"></p>
+    <div id="bookChoiceActions"></div>
+  </div>
+</div>
+
+<div id="liveAnnouncer" class="visually-hidden" aria-live="polite"></div>
+
+<datalist id="productsList"></datalist>
+<datalist id="productCategoriesList"></datalist>
+<datalist id="recipeCategoriesList"></datalist>
+
+<div id="printRecipeModal" class="modal hidden">
+  <div class="modal-content modal-narrow">
+    <h2>Печать рецепта</h2>
+    <p id="paperRecipeTitle"></p>
+    <fieldset class="paper-choice">
+      <legend>Количество продуктов</legend>
+      <label class="checkbox-label" id="paperBatchLine"><input type="radio" name="paperAmount" id="paperBatch"><span></span></label>
+      <label class="checkbox-label"><input type="radio" name="paperAmount" id="paperOriginal"><span id="paperOriginalLabel"></span></label>
+    </fieldset>
+    <p>Личные записи на листе</p>
+    <label class="checkbox-label"><input type="checkbox" id="paperNote"> Моя заметка</label>
+    <label class="checkbox-label"><input type="checkbox" id="paperHistory"> Мой дневник готовки по этому рецепту</label>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" id="paperCancel">Отмена</button>
+      <button type="button" class="btn btn-primary" id="paperGo">Печатать</button>
+    </div>
+  </div>
+</div>
+<article id="paperSheet" aria-hidden="true"></article>
+<script src="js/products.js?v=20261230190800"></script>
+<script src="js/store.js?v=20261230190800"></script>
+<script src="js/themes.js?v=20261230190800"></script>
+<script src="js/profiles.js?v=20261230190800"></script>
+<script src="js/merge.js?v=20261230190800"></script>
+<script src="js/sync.js?v=20261230190800"></script>
+<script src="js/nutrition.js?v=20261230190800"></script>
+<script src="js/recipes.js?v=20261230190800"></script>
+<script src="js/recipeTrash.js?v=20261230190800"></script>
+<script src="js/app.js?v=20261230190800"></script>
+<script src="js/stepsMeta.js?v=20261230190800"></script>
+<script src="js/recipeParts.js?v=20261230190800"></script>
+<script src="js/recipeDraft.js?v=20261230190800"></script>
+<script src="js/recipePhotoReader.js?v=20261230190800"></script>
+<script src="js/recipeLink.js?v=20261230190800"></script>
+<script src="js/recipePhotoApply.js?v=20261230190800"></script>
+<script src="js/recipeEntry.js?v=20261230190800"></script>
+<script src="js/recipeReviewDraft.js?v=20261230190800"></script>
+<script src="js/recipePhoto.js?v=20261230190800"></script>
+<script src="js/recipesUi.js?v=20261230190800"></script>
+<script src="js/yieldUi.js?v=20261230190800"></script>
+<script src="js/productsUi.js?v=20261230190800"></script>
+<script src="js/tinctureCalc.js?v=20261230190800"></script>
+<script src="js/tinctureUi.js?v=20261230190800"></script>
+<script src="js/canningData.js?v=20261230190800"></script>
+<script src="js/canningCalc.js?v=20261230190800"></script>
+<script src="js/canningUi.js?v=20261230190800"></script>
+<script src="js/journalRecipes.js?v=20261230190800"></script>
+<script src="js/canningFoods.js?v=20261230190800"></script>
+<script src="js/canningNutrition.js?v=20261230190800"></script>
+<script src="js/canningNutritionUi.js?v=20261230190800"></script>
+<script src="js/journalCatalog.js?v=20261230190800"></script>
+<script src="js/timers.js?v=20261230190800"></script>
+<script src="js/voice.js?v=20261230190800"></script>
+<script src="js/cookMode.js?v=20261230190800"></script>
+<script src="js/cookJournal.js?v=20261230190800"></script>
+<script src="js/cookPhotos.js?v=20261230190800"></script>
+<script src="js/cookIngredients.js?v=20261230190800"></script>
+<script src="js/mobile.js?v=20261230190800"></script>
+<script src="js/menuUi.js?v=20261230190800"></script>
+<script src="js/recipeHome.js?v=20261230190800"></script>
+<script src="js/weeklyPlanner.js?v=20261230190800"></script>
+<script src="js/weeklyPlannerStore.js?v=20261230190800"></script>
+<script src="js/weeklyPlannerUi.js?v=20261230190800"></script>
+</body>
+</html>

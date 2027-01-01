@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Обновление · Рецепты</title>
+<style>
+  :root { color-scheme:light dark; font: 1.1rem/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#faf7f2; color:#2e2620; --link:#994411; }
+  @media (prefers-color-scheme:dark) { :root { background:#1c1815; color:#f1ece4; --link:#f69d5a; } }
+  body { margin:0 auto; max-width:32rem; padding:clamp(2rem,10vh,6rem) 1.25rem 2rem; }
+  h1 { margin:.65rem 0 1rem; line-height:1.15; font-size:clamp(1.65rem,6vw,2.1rem); }
+  strong, a { color:var(--link); }
+  button, a { display:inline-block; padding:.75rem 0; font:inherit; }
+  button { padding:.75rem 1.1rem; font-weight:600; border:0; border-radius:10px; background:#a64719; color:white; cursor:pointer; }
+  button:hover { background:#90390e; }
+  :focus-visible { outline:3px solid var(--link); outline-offset:4px; }
+  [hidden] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <strong>Рецепты</strong>
+  <h1>Обновление книги</h1>
+  <p id="status" role="status">Проверяем версию на сайте…</p>
+  <p>Открытые окна останутся на месте. Сохраните в них незаконченные записи перед закрытием. Очищать данные сайта не нужно.</p>
+  <button type="button" id="open" hidden>Открыть книгу</button>
+  <p><a href="./">Вернуться к книге</a></p>
+  <noscript>Для проверки обновлений включите JavaScript в браузере.</noscript>
+</main>
+<script>
+// Отдельный адрес доступен и в окнах, где прежняя версия обслуживает главную из кэша.
+const statusText = document.getElementById("status");
+const openBook = document.getElementById("open");
+const panel = new URLSearchParams(location.search).get("canning");
+const canning = ["recipes","journal","jars","modes","equipment"].includes(panel);
+const target = canning ? "./?canning=" + panel : "./";
+function action(label, run) {
+  openBook.textContent = label;
+  openBook.onclick = run;
+  openBook.hidden = false;
+}
+function waitFor(worker, states) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(false), 60000);
+    function finish(ok) {
+      clearTimeout(timer);
+      worker.removeEventListener("statechange", check);
+      if (ok) resolve(); else reject(new Error("Обновление недоступно"));
+    }
+    function check() {
+      if (states.includes(worker.state)) finish(true);
+      else if (worker.state === "redundant") finish(false);
+    }
+    worker.addEventListener("statechange", check);
+    check();
+  });
+}
+function identify(worker) {
+  return new Promise((resolve,reject) => {
+    const channel = new MessageChannel();
+    const timeout = setTimeout(() => { channel.port1.close(); reject(new Error("Нет ответа")); }, 6000);
+    channel.port1.onmessage = event => {
+      clearTimeout(timeout);
+      channel.port1.close();
+      if (/^\d{14}$/.test(event.data)) resolve(event.data); else reject(new Error("Версия не определена"));
+    };
+    worker.postMessage({type:"book-version"}, [channel.port2]);
+  });
+}
+function retry() {
+  statusText.textContent = "Проверка не удалась. Проверьте подключение к интернету и попробуйте ещё раз. Если открывается старая версия, сохраните записи и закройте все окна книги на этом устройстве.";
+  action("Проверить ещё раз", () => check().catch(retry));
+}
+async function check() {
+  openBook.hidden = true;
+  statusText.textContent = "Проверяем версию на сайте…";
+  if (window.self !== window.top) throw new Error("Откройте страницу отдельно");
+  if (!("serviceWorker" in navigator)) {
+    statusText.textContent = "Обновление офлайн-копии недоступно в этом браузере. Можно открыть книгу с сайта.";
+    action("Открыть с сайта", () => location.replace(target));
+    return;
+  }
+  const service = navigator.serviceWorker;
+  const old = await service.getRegistration();
+  const reg = old?.active && old.scope === new URL("./", location.href).href
+    ? await old.update() : await service.register("./sw.js", {updateViaCache:"none"});
+  if (reg.installing) {
+    statusText.textContent = "Загружаем файлы для работы без интернета…";
+    await waitFor(reg.installing, ["installed","activating","activated"]);
+  }
+  const worker = reg.waiting || reg.active;
+  const version = await identify(worker);
+  statusText.textContent = reg.waiting ? "Новая версия готова к открытию." : "У вас последняя версия книги.";
+  action(canning ? "Открыть автоклав" : "Открыть книгу", async () => {
+    openBook.hidden = true;
+    statusText.textContent = "Открываем книгу…";
+    try {
+      if (reg.waiting === worker) worker.postMessage({type:"open-book", version});
+      await waitFor(worker, ["activated"]);
+      if (reg.active !== worker) throw new Error("Повторите проверку");
+      location.replace(target);
+    } catch { retry(); }
+  });
+}
+check().catch(retry);
+</script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+/* Список, подсказки и выбор экрана остаются на одной стороне разворота. */
+#recipeHome [hidden], #recipeHome[hidden],
+.filters-expanded #homeModes, .filters-expanded .home-pages > section,
+.plain-list #homeModes, .plain-list .home-pages > section { display:none; }
+#recipeHome { line-height:1.35; margin-bottom:.45rem; }
+#recipeHome :where(#homeModes,section) :is(button,input,select) {
+  font:inherit; font-size:1rem; color:inherit; min-width:0; min-height:46px;
+  overflow-wrap:anywhere; border:0; padding:.45rem .55rem;
+  background:transparent; text-align:left;
+}
+#recipeHome :is(input,select) {
+  background:var(--surface); width:100%;
+  border:1px solid var(--input-border); border-radius:var(--radius);
+}
+#recipeHome button {cursor:pointer;}
+#recipeHome button:hover {background-color:var(--surface-alt)}
+#recipeHome :where(#homeModes,section) :is(button,input,select):focus-visible {
+  outline: 2px solid var(--accent-ink); outline-offset:2px;
+}
+#recipeHome h2 { font: bold 1.18rem/1.2 var(--font-display); margin:1.1rem 0 .45rem; }
+#homeModes { display:flex; gap:0; margin-bottom:.7rem; border-bottom:1px solid var(--border); }
+#homeModes button {
+  text-align:center; font-size:.91rem; padding:.35rem .1rem;
+  flex:1 1 auto; color:var(--text-muted);
+}
+#homeModes button[aria-pressed=true] {
+  color:var(--accent-ink); font-weight:700; background:var(--surface-alt);
+  border-radius:var(--radius) var(--radius) 0 0;
+  box-shadow:inset 0 -3px var(--accent-ink);
+}
+#homeToday button:not(.home-link) {
+  display:grid; grid-template-columns:auto minmax(0,1fr); gap:.45rem .65rem;
+  align-items:center; width:100%; padding:.7rem 0;
+  border-bottom:1px solid var(--border);
+}
+#homeToday button:not(:has(img)) > span, #homeToday .home-go,
+#homeToday .home-instruction, #homeToday .home-line > * {grid-column:1/-1}
+#homeToday button strong {display:block; font-size:1.08rem; line-height:1.22}
+#homeToday .home-step, #homeToday .home-dish span span {
+  display:block; font-size:.9rem; margin-top:.16rem; color:var(--text-muted);
+  font-variant-numeric:tabular-nums;
+}
+#homeToday button.primary-run {padding-top:0;}
+#homeToday .home-instruction {
+  font-size:.96rem; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
+  overflow:hidden;
+}
+#homeToday .home-go {
+  border-radius:var(--radius); display:flex; align-items:center;
+  justify-content:center; min-height:46px; text-align:center;
+  font-weight:600; color:white; background:var(--accent); padding:.45rem;
+}
+#homeToday button:hover .home-go {background:var(--accent-hover)}
+#homeToday .home-line b, #recipeHome .home-link, #recipeHome #homeDone {
+  color:var(--accent-ink); text-decoration:underline; text-underline-offset:.2em;
+}
+#recipeHome .home-link {padding-inline:0; margin-right:.6rem; font-size:.95rem;}
+.home-thumb {
+  width:3.85rem; max-width:32%; height:3.85rem; aspect-ratio:1; object-fit:cover;
+  border-radius:var(--radius); display:block;
+}
+#homeToday .home-thumb {width:4.7rem; height:4.7rem; max-width:100%}
+#homeToday .home-dish .home-thumb {width:3.2rem;height:3.2rem}
+#recipeList .home-entry {
+  border-bottom:1px solid var(--border); border-radius:0; line-height:1.3;
+  margin:0; padding:.7rem .1rem; display:flow-root;
+}
+#recipeList .home-entry.selected {padding-inline:.4rem;border-radius:var(--radius)}
+.home-entry .home-thumb {float:left; margin-right:.7rem}
+.home-entry .recipe-item-title, .home-entry .recipe-item-category {overflow:hidden}
+.home-entry .recipe-item-title {font-size:1rem}
+.home-entry .recipe-item-category {font-size:.87rem; margin-top:.2rem}
+#recipeHome #homePantry h2 {margin-top:.7rem;}
+#homePantry label {display:block; font-size:.9rem; margin-bottom:.4rem;}
+.home-finder {display:flex; align-items:center; gap:.3rem}
+#homeChoices, #homeSelected {display:flex; flex-wrap:wrap; gap:.35rem; margin-block:.55rem;}
+#homeSelected:empty {display:none}
+#homeChoices button, #homeSelected button:not(.home-link) {
+  font-size:.92rem; color:var(--text); background:var(--surface);
+  border:1px solid var(--input-border); border-radius:var(--radius);
+}
+#homeSelected button:not(.home-link) {color:white; background:var(--accent); border-color:var(--accent)}
+#homeSelected p {margin:0; width:100%; font-size:.9rem; }
+#homeCount {font-weight:600; scroll-margin-block:7rem; line-height:1.35; padding-top:.35rem;}
+@media screen and (min-width:761px) {
+  .sidebar:has(#recipeHome:not(.plain-list)) {width:clamp(300px,32vw,420px)}
+  #homeModes button {font-size:.86rem}
+}
+@media screen and (min-width:761px) and (max-width:980px) {
+  .sidebar:has(#recipeHome:not(.plain-list)) { padding-inline:.65rem; }
+}
+@media screen and (max-width:340px) {
+  #homeModes button {font-size:.85rem}
+  #homeToday .home-thumb {width:3.4rem; height:3.4rem}
+}
+@media screen {
+  .sidebar:has(#homeProduct:focus) :is(.recipe-search, #addRecipeBtn, #homeModes),
+  .sidebar:has(#homeProduct:focus) #homePantry :is(h2,label) {display:none}
+  .sidebar:has(#homeProduct:focus) .home-finder {position:sticky;top:0;background:var(--bg);z-index:2;}
+  .sidebar:has(#homeProduct:focus) #homeChoices {scroll-margin-top:3rem}
+  .kb-compact .sidebar:has(#homeProduct:focus) {padding-top:0}
+  .kb-compact #homeChoices { margin-top:.18rem }
+  .kb-compact #homeChoices button {min-height:44px; padding:.25rem .4rem}
+}
+@media screen and (max-width:760px) {
+  .sidebar:has(#homeProduct:focus) .home-finder {top:var(--app-header-height,0)}
+}
+#homeStockList summary { min-height:46px; cursor:pointer; padding-block:.45rem; color:var(--accent-ink); }
+#homeChoices:empty {display:none}
+#homeCount {font-size:.92rem}
+.sidebar #homeProduct, .sidebar #searchInput, #recipeHome #homeCategory, #view-recipes #yieldAmount {font-size: max(16px,1rem) !important}
+@media screen and (min-width:761px) and (max-width:1040px) and (max-height:510px) {
+  body:has(#view-recipes:not(.hidden)) .app-header {gap:.4rem;padding:.2rem .55rem; flex-wrap:nowrap}
+  body:has(#view-recipes:not(.hidden)) .app-header h1 {display:none}
+  body:has(#view-recipes:not(.hidden)) .app-nav {order:0; min-width:0; flex:1}
+  body:has(#view-recipes:not(.hidden)) .nav-btn {padding:.4rem .55rem;min-height:44px}
+  .sidebar {padding-top:.28rem}
+  .sidebar #addRecipeBtn {margin-bottom:0}
+  .sidebar .recipe-search {padding-block:.25rem}
+  .sidebar #homeModes {margin-bottom:.25rem}
+  /* Слева — выбор действия, справа — его результат, пока не открыта карточка. */
+  .app-layout:has(#emptyState:not(.hidden)) .content {display:none}
+  .app-layout:has(#emptyState:not(.hidden)) .sidebar {width:100%;border:0}
+  body:not(.kb-compact) .app-layout:has(#emptyState:not(.hidden)) .sidebar:not(.filters-expanded):has(#recipeHome:not(.plain-list)) {
+    width:100%; display:grid; grid-template-columns:minmax(0,39%) minmax(0,1fr);
+    gap:0 1rem; grid-template-rows:auto auto minmax(0,1fr); align-items:start;
+    padding-bottom:.25rem; border:0;
+  }
+  body:not(.kb-compact) .app-layout:has(#emptyState:not(.hidden)) .sidebar:not(.filters-expanded) #recipeHome:not(.plain-list) {display:contents}
+  body:not(.kb-compact) .app-layout:has(#emptyState:not(.hidden)) .sidebar:not(.filters-expanded) #recipeHome:not(.plain-list) .home-pages {
+    grid-area:1/2/4/3; height:100%; overflow-y:auto; min-height:0;
+  }
+  #homeToday .primary-run .home-thumb {width:3rem;height:3rem}
+  #homeToday .primary-run .home-instruction {display:none}
+  #homePantry h2 {display:none;}
+  #homePantry label {margin-bottom:.2rem}
+  #homeChoices {margin-block:.2rem}
+  .app-layout:has(#emptyState:not(.hidden)) .sidebar:has(#homeProduct:focus) #recipeHome:not(.plain-list) .home-pages {grid-column:1/3;}
+}
+#recipeHome #homeDone {flex:none; padding-inline:.2rem; white-space:nowrap}
+#recipeHome #homeProduct {flex:1}
+.kb-compact #homeProduct {height:46px}
+.kb-compact #homeChoices {margin-top:4px}
